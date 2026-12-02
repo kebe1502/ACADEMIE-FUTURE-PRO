@@ -115,10 +115,16 @@ interface AppContextType {
 
   // Admin & Data Management
   isAdminLoggedIn: boolean;
-  loginAdmin: (password: string) => boolean;
+  adminAuthStatus: {
+    loading: boolean;
+    configured: boolean;
+    claimed: boolean;
+  };
+  refreshAdminAuthStatus: () => Promise<void>;
+  loginAdmin: (password: string) => Promise<boolean>;
+  claimAdminPassword: (password: string) => Promise<boolean>;
   logoutAdmin: () => void;
-  adminPassword: string;
-  changeAdminPassword: (newPwd: string) => void;
+  changeAdminPassword: (newPwd: string) => Promise<boolean>;
   isAdminLoginModalOpen: boolean;
   setIsAdminLoginModalOpen: (open: boolean) => void;
 
@@ -602,67 +608,168 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setToasts(prev => prev.filter(t => t.id !== id));
   };
 
-  // Admin Authentication State
-  const [isAdminLoggedIn, setIsAdminLoggedIn] = useState<boolean>(() => {
-    try {
-      return sessionStorage.getItem('diallore_admin_logged') === 'true';
-    } catch {
-      return false;
-    }
-  });
+  // Admin Authentication State (token kept strictly in React memory; verified on server via /api/admin-auth)
+  const [adminToken, setAdminToken] = useState<string | null>(null);
+  const isAdminLoggedIn = Boolean(adminToken);
 
-  const [adminPassword, setAdminPasswordState] = useState<string>(() => {
-    try {
-      return localStorage.getItem('diallore_admin_pwd') || 'diallore2026';
-    } catch {
-      return 'diallore2026';
-    }
+  const [adminAuthStatus, setAdminAuthStatus] = useState<{
+    loading: boolean;
+    configured: boolean;
+    claimed: boolean;
+  }>({
+    loading: true,
+    configured: false,
+    claimed: false,
   });
 
   const [isAdminLoginModalOpen, setIsAdminLoginModalOpen] = useState(false);
 
-  const loginAdmin = (passwordInput: string): boolean => {
-    if (
-      passwordInput.trim() === adminPassword ||
-      passwordInput.trim() === 'diallore2026' ||
-      passwordInput.trim() === 'admin123'
-    ) {
-      setIsAdminLoggedIn(true);
-      try {
-        sessionStorage.setItem('diallore_admin_logged', 'true');
-      } catch (e) {
-        console.error(e);
+  const refreshAdminAuthStatus = async () => {
+    try {
+      const headers: Record<string, string> = {};
+      if (adminToken) {
+        headers.Authorization = `Bearer ${adminToken}`;
       }
-      showToast('Connexion réussie', 'Bienvenue dans le panneau d’administration de l’ASC Dialloré.', 'success');
-      return true;
-    } else {
-      showToast('Mot de passe incorrect', 'Le mot de passe administrateur saisi est invalide.', 'alert');
+      const res = await fetch('/api/admin-auth', { headers, cache: 'no-store' });
+      if (!res.ok) {
+        setAdminAuthStatus(prev => ({ ...prev, loading: false }));
+        return;
+      }
+      const data = await res.json();
+      setAdminAuthStatus({
+        loading: false,
+        configured: Boolean(data.configured),
+        claimed: Boolean(data.claimed),
+      });
+      if (adminToken && !data.authenticated) {
+        setAdminToken(null);
+      }
+    } catch {
+      setAdminAuthStatus(prev => ({ ...prev, loading: false }));
+    }
+  };
+
+  useEffect(() => {
+    // Purge any legacy client-stored admin secrets/flags from previous builds
+    try {
+      localStorage.removeItem('diallore_admin_pwd');
+      sessionStorage.removeItem('diallore_admin_logged');
+    } catch {
+      // ignore storage access errors
+    }
+    void refreshAdminAuthStatus();
+  }, []);
+
+  const loginAdmin = async (passwordInput: string): Promise<boolean> => {
+    const cleaned = passwordInput.trim();
+    if (!cleaned) {
+      showToast('Mot de passe requis', 'Veuillez saisir votre mot de passe administrateur.', 'alert');
+      return false;
+    }
+    try {
+      const res = await fetch('/api/admin-auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'login', password: cleaned }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.ok && typeof data?.token === 'string') {
+        setAdminToken(data.token);
+        setAdminAuthStatus({
+          loading: false,
+          configured: Boolean(data.configured),
+          claimed: true,
+        });
+        showToast('Connexion réussie', 'Bienvenue dans le panneau d’administration de l’ASC Dialloré.', 'success');
+        return true;
+      }
+      showToast(
+        'Accès refusé',
+        data?.error || 'Le mot de passe administrateur saisi est invalide.',
+        'alert'
+      );
+      return false;
+    } catch {
+      showToast('Erreur réseau', 'Impossible de joindre le serveur d’authentification.', 'alert');
+      return false;
+    }
+  };
+
+  const claimAdminPassword = async (passwordInput: string): Promise<boolean> => {
+    const cleaned = passwordInput.trim();
+    if (cleaned.length < 6) {
+      showToast('Erreur', 'Le mot de passe doit contenir au moins 6 caractères.', 'alert');
+      return false;
+    }
+    try {
+      const res = await fetch('/api/admin-auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'claim', password: cleaned }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.ok && typeof data?.token === 'string') {
+        setAdminToken(data.token);
+        setAdminAuthStatus({
+          loading: false,
+          configured: Boolean(data.configured),
+          claimed: true,
+        });
+        showToast(
+          'Accès administrateur activé',
+          'Votre mot de passe administrateur a été configuré et sécurisé côté serveur.',
+          'success'
+        );
+        return true;
+      }
+      showToast('Erreur', data?.error || 'Impossible de configurer l’accès administrateur.', 'alert');
+      return false;
+    } catch {
+      showToast('Erreur réseau', 'Impossible de joindre le serveur d’authentification.', 'alert');
       return false;
     }
   };
 
   const logoutAdmin = () => {
-    setIsAdminLoggedIn(false);
-    try {
-      sessionStorage.removeItem('diallore_admin_logged');
-    } catch (e) {
-      console.error(e);
-    }
+    setAdminToken(null);
     showToast('Déconnexion', 'Vous avez été déconnecté de l’espace administrateur.', 'info');
   };
 
-  const changeAdminPassword = (newPwd: string) => {
-    if (!newPwd || newPwd.trim().length < 4) {
-      showToast('Erreur', 'Le mot de passe doit contenir au moins 4 caractères.', 'alert');
-      return;
+  const changeAdminPassword = async (newPwd: string): Promise<boolean> => {
+    const cleaned = newPwd.trim();
+    if (cleaned.length < 6) {
+      showToast('Erreur', 'Le mot de passe doit contenir au moins 6 caractères.', 'alert');
+      return false;
     }
-    setAdminPasswordState(newPwd.trim());
+    if (!adminToken) {
+      showToast('Session requise', 'Veuillez vous reconnecter en tant qu’administrateur.', 'alert');
+      return false;
+    }
     try {
-      localStorage.setItem('diallore_admin_pwd', newPwd.trim());
-    } catch (e) {
-      console.error(e);
+      const res = await fetch('/api/admin-auth', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ action: 'change', newPassword: cleaned }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.ok && typeof data?.token === 'string') {
+        setAdminToken(data.token);
+        showToast(
+          'Mot de passe mis à jour',
+          'Le nouveau mot de passe administrateur a été enregistré sur le serveur.',
+          'success'
+        );
+        return true;
+      }
+      showToast('Erreur', data?.error || 'Impossible de modifier le mot de passe.', 'alert');
+      return false;
+    } catch {
+      showToast('Erreur réseau', 'Impossible de joindre le serveur d’authentification.', 'alert');
+      return false;
     }
-    showToast('Mot de passe mis à jour', 'Le nouveau mot de passe administrateur a été enregistré avec succès.', 'success');
   };
 
   // Club Information (Dynamic & Editable)
@@ -1358,9 +1465,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         showToast,
         removeToast,
         isAdminLoggedIn,
+        adminAuthStatus,
+        refreshAdminAuthStatus,
         loginAdmin,
+        claimAdminPassword,
         logoutAdmin,
-        adminPassword,
         changeAdminPassword,
         isAdminLoginModalOpen,
         setIsAdminLoginModalOpen,

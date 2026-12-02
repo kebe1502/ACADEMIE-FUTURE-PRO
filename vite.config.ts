@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig, Plugin} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
+import adminAuthHandler from './api/admin-auth.js';
 
 // LINT.IfChange(aistudio_media_plugin)
 function aistudioMediaPlugin(): Plugin {
@@ -11,6 +12,16 @@ function aistudioMediaPlugin(): Plugin {
     name: 'vite-plugin-aistudio-media',
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
+        if (req.url && req.url.split('?')[0] === '/api/admin-auth') {
+          Promise.resolve(adminAuthHandler(req, res)).catch((err) => {
+            console.error(err);
+            if (!res.headersSent) {
+              res.statusCode = 500;
+              res.end(JSON.stringify({ error: 'Internal server error' }));
+            }
+          });
+          return;
+        }
         if (req.url && req.url.startsWith('/api/proxy-image')) {
           try {
             const urlObj = new URL(req.url, 'http://localhost:3000');

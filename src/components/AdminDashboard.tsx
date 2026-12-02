@@ -50,9 +50,11 @@ import { AdminTacticsManager } from './AdminTacticsManager';
 export const AdminDashboard: React.FC = () => {
   const {
     isAdminLoggedIn,
+    adminAuthStatus,
+    refreshAdminAuthStatus,
     loginAdmin,
+    claimAdminPassword,
     logoutAdmin,
-    adminPassword,
     changeAdminPassword,
     clubInfo,
     updateClubInfo,
@@ -85,14 +87,18 @@ export const AdminDashboard: React.FC = () => {
 
   // Login Form State
   const [passwordInput, setPasswordInput] = useState('');
+  const [confirmClaimInput, setConfirmClaimInput] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState('');
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
 
   // Verrouillage et réinitialisation automatique du formulaire dès que l'accès admin est verrouillé
   useEffect(() => {
     if (!isAdminLoggedIn) {
       setPasswordInput('');
+      setConfirmClaimInput('');
       setLoginError('');
+      void refreshAdminAuthStatus();
     }
   }, [isAdminLoggedIn]);
 
@@ -594,15 +600,42 @@ export const AdminDashboard: React.FC = () => {
     { label: 'Logo Académie Diambars Touba', url: '/diambars-touba.svg' },
   ];
 
-  // Handle Admin Login
-  const handleLoginSubmit = (e: React.FormEvent) => {
+  // Handle Admin Login / Initial Claim
+  const needsInitialSetup =
+    !adminAuthStatus.loading && !adminAuthStatus.configured && !adminAuthStatus.claimed;
+
+  const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError('');
-    if (!passwordInput) {
+    const cleaned = passwordInput.trim();
+    if (!cleaned) {
       setLoginError('Veuillez saisir votre mot de passe administrateur.');
       return;
     }
-    const success = loginAdmin(passwordInput);
+    if (needsInitialSetup) {
+      if (cleaned.length < 6) {
+        setLoginError('Le mot de passe doit contenir au moins 6 caractères.');
+        return;
+      }
+      if (cleaned !== confirmClaimInput.trim()) {
+        setLoginError('Les deux mots de passe ne correspondent pas.');
+        return;
+      }
+      setIsLoggingIn(true);
+      const success = await claimAdminPassword(cleaned);
+      setIsLoggingIn(false);
+      if (!success) {
+        setLoginError('Impossible d’initialiser le mot de passe administrateur.');
+      } else {
+        setPasswordInput('');
+        setConfirmClaimInput('');
+      }
+      return;
+    }
+
+    setIsLoggingIn(true);
+    const success = await loginAdmin(cleaned);
+    setIsLoggingIn(false);
     if (!success) {
       setLoginError('Mot de passe administrateur incorrect.');
     } else {
@@ -1008,15 +1041,17 @@ export const AdminDashboard: React.FC = () => {
   };
 
   // Change Password
-  const handleChangePasswordSubmit = (e: React.FormEvent) => {
+  const handleChangePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (newPassword !== confirmPassword) {
       showToast('Erreur', 'Les deux mots de passe ne correspondent pas.', 'alert');
       return;
     }
-    changeAdminPassword(newPassword);
-    setNewPassword('');
-    setConfirmPassword('');
+    const ok = await changeAdminPassword(newPassword);
+    if (ok) {
+      setNewPassword('');
+      setConfirmPassword('');
+    }
   };
 
   // Filtered Players
@@ -1054,32 +1089,38 @@ export const AdminDashboard: React.FC = () => {
   if (!isAdminLoggedIn) {
     return (
       <div className="max-w-md mx-auto my-12 animate-in fade-in">
-        <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
+        <div className="rounded-3xl bg-white border border-slate-200 shadow-2xl overflow-hidden">
           {/* Header */}
           <div className="p-8 bg-gradient-to-br from-slate-950 via-red-950 to-slate-900 text-white text-center relative">
             <div className="w-16 h-16 rounded-2xl bg-red-600/30 border-2 border-red-500/50 text-red-400 flex items-center justify-center mx-auto mb-4 shadow-xl">
               <Lock className="w-8 h-8" />
             </div>
             <h1 className="text-2xl font-black tracking-tight">
-              Connexion Administrateur
+              {needsInitialSetup ? 'Configuration Accès Admin' : 'Connexion Administrateur'}
             </h1>
             <p className="text-xs text-slate-300 mt-2 max-w-xs mx-auto">
-              Accès réservé à la direction pour modifier l'effectif des joueurs, le nom de l'équipe, le logo et les matchs.
+              {needsInitialSetup
+                ? 'Aucun mot de passe n’est encore enregistré sur le serveur. Créez votre mot de passe administrateur pour verrouiller l’accès.'
+                : 'Accès protégé côté serveur. Réservé à la direction pour gérer le club.'}
             </p>
           </div>
 
           {/* Form */}
           <form onSubmit={handleLoginSubmit} className="p-6 sm:p-8 space-y-5">
             {loginError && (
-              <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-xs flex items-center gap-2">
+              <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-600 text-xs flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 flex-shrink-0" />
                 <span>{loginError}</span>
               </div>
             )}
 
             <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                <span>Mot de passe administrateur</span>
+              <label className="text-xs font-bold text-slate-700">
+                <span>
+                  {needsInitialSetup
+                    ? 'Choisissez un mot de passe admin (min. 6 caractères)'
+                    : 'Mot de passe administrateur'}
+                </span>
               </label>
               <div className="relative">
                 <KeyRound className="w-4 h-4 absolute left-3.5 top-3.5 text-slate-400" />
@@ -1087,33 +1128,55 @@ export const AdminDashboard: React.FC = () => {
                   type={showPassword ? 'text' : 'password'}
                   value={passwordInput}
                   onChange={e => setPasswordInput(e.target.value)}
-                  placeholder="Entrez le mot de passe admin..."
-                  className="w-full pl-10 pr-10 py-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white text-sm outline-none focus:border-red-500 transition font-mono"
+                  placeholder={needsInitialSetup ? 'Créer votre mot de passe...' : 'Entrez le mot de passe admin...'}
+                  className="w-full pl-10 pr-10 py-3 rounded-2xl border border-slate-200 bg-slate-50 text-slate-900 text-sm outline-none focus:border-red-500 transition font-mono"
                   autoFocus
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-3 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition"
+                  className="absolute right-3 top-3 text-slate-400 hover:text-slate-600 transition"
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
             </div>
 
+            {needsInitialSetup && (
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-700">
+                  <span>Confirmer le mot de passe</span>
+                </label>
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  value={confirmClaimInput}
+                  onChange={e => setConfirmClaimInput(e.target.value)}
+                  placeholder="Répétez le mot de passe..."
+                  className="w-full px-4 py-3 rounded-2xl border border-slate-200 bg-slate-50 text-slate-900 text-sm outline-none focus:border-red-500 transition font-mono"
+                />
+              </div>
+            )}
+
             <button
               type="submit"
-              className="w-full py-3.5 rounded-2xl bg-red-600 hover:bg-red-700 active:scale-[0.98] text-white font-black text-sm shadow-xl shadow-red-600/30 transition flex items-center justify-center gap-2"
+              disabled={isLoggingIn || adminAuthStatus.loading}
+              className="w-full py-3.5 rounded-2xl bg-red-600 hover:bg-red-700 disabled:opacity-60 active:scale-[0.98] text-white font-black text-sm shadow-xl shadow-red-600/30 transition flex items-center justify-center gap-2 cursor-pointer"
             >
               <Unlock className="w-4 h-4" />
-              <span>Se Connecter à l'Administration</span>
+              <span>
+                {isLoggingIn
+                  ? 'Vérification en cours...'
+                  : needsInitialSetup
+                  ? 'Enregistrer & Ouvrir l’Administration'
+                  : 'Se Connecter à l’Administration'}
+              </span>
             </button>
 
-            <div className="pt-2 border-t border-slate-100 dark:border-slate-800 text-center">
+            <div className="pt-2 border-t border-slate-100 text-center">
               <button
                 type="button"
                 onClick={() => setActiveTab('home')}
-                className="text-xs font-bold text-slate-500 hover:text-slate-900 dark:hover:text-slate-300 transition"
+                className="text-xs font-bold text-slate-500 hover:text-slate-900 transition cursor-pointer"
               >
                 ← Retourner au site public
               </button>
@@ -3801,60 +3864,71 @@ export const AdminDashboard: React.FC = () => {
       {/* TAB 4: SÉCURITÉ & MOT DE PASSE ADMIN                      */}
       {/* ========================================================= */}
       {activeAdminTab === 'security' && (
-        <div className="max-w-xl mx-auto p-6 sm:p-8 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-6">
+        <div className="max-w-xl mx-auto p-6 sm:p-8 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-6">
           <div>
-            <h2 className="text-lg font-black text-slate-900 dark:text-white flex items-center gap-2">
+            <h2 className="text-lg font-black text-slate-900 flex items-center gap-2">
               <KeyRound className="w-5 h-5 text-red-500" />
-              <span>Modifier le Mot de Passe Administrateur</span>
+              <span>Sécurité & Mot de Passe Administrateur</span>
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Personnalisez votre mot de passe d'accès pour sécuriser l'administration.
+            <p className="text-xs text-slate-500 mt-1">
+              L’authentification administrateur est vérifiée uniquement côté serveur et aucun secret n’est stocké dans le navigateur.
             </p>
           </div>
 
-          <form onSubmit={handleChangePasswordSubmit} className="space-y-4">
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                Nouveau mot de passe
-              </label>
-              <input
-                type="password"
-                value={newPassword}
-                onChange={e => setNewPassword(e.target.value)}
-                placeholder="Au moins 4 caractères..."
-                className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:border-red-500"
-                required
-              />
+          {adminAuthStatus.configured ? (
+            <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 space-y-2">
+              <p className="font-bold">Mot de passe géré par variable serveur (ADMIN_PASSCODE)</p>
+              <p>
+                Votre mot de passe administrateur est protégé côté serveur via la variable d’environnement{' '}
+                <code className="px-1.5 py-0.5 rounded bg-emerald-100 font-mono font-bold">ADMIN_PASSCODE</code>.
+                Pour le modifier en production, mettez à jour cette variable dans les paramètres de votre projet Vercel (Environment Variables) ou dans Secrets.
+              </p>
             </div>
+          ) : (
+            <form onSubmit={handleChangePasswordSubmit} className="space-y-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-700">
+                  Nouveau mot de passe (min. 6 caractères)
+                </label>
+                <input
+                  type="password"
+                  value={newPassword}
+                  onChange={e => setNewPassword(e.target.value)}
+                  placeholder="Au moins 6 caractères..."
+                  className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-red-500"
+                  required
+                />
+              </div>
 
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                Confirmer le nouveau mot de passe
-              </label>
-              <input
-                type="password"
-                value={confirmPassword}
-                onChange={e => setConfirmPassword(e.target.value)}
-                placeholder="Répétez le mot de passe..."
-                className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:border-red-500"
-                required
-              />
-            </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-700">
+                  Confirmer le nouveau mot de passe
+                </label>
+                <input
+                  type="password"
+                  value={confirmPassword}
+                  onChange={e => setConfirmPassword(e.target.value)}
+                  placeholder="Répétez le mot de passe..."
+                  className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-red-500"
+                  required
+                />
+              </div>
 
-            <button
-              type="submit"
-              className="w-full py-3 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-black shadow transition flex items-center justify-center gap-2"
-            >
-              <Save className="w-4 h-4" />
-              <span>Enregistrer le Nouveau Mot de Passe</span>
-            </button>
-          </form>
+              <button
+                type="submit"
+                className="w-full py-3 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-black shadow transition flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Save className="w-4 h-4" />
+                <span>Enregistrer le Nouveau Mot de Passe</span>
+              </button>
+            </form>
+          )}
 
-          <div className="pt-4 border-t border-slate-100 dark:border-slate-800">
-            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 text-xs text-slate-500 space-y-1">
-              <p className="font-bold text-slate-700 dark:text-slate-300">Sécurité de l'accès :</p>
-              <p>• Conservez précieusement votre mot de passe administrateur personnalisé.</p>
-              <p>• Ne le communiquez qu'aux membres autorisés de la direction du club.</p>
+          <div className="pt-4 border-t border-slate-100">
+            <div className="p-3 rounded-xl bg-slate-50 text-xs text-slate-500 space-y-1">
+              <p className="font-bold text-slate-700">Sécurité de l'accès :</p>
+              <p>• Le code administrateur n’est jamais présent dans le code du navigateur ni dans localStorage.</p>
+              <p>• Pour un déploiement Vercel durable, configurez la variable serveur ADMIN_PASSCODE dans Vercel.</p>
             </div>
           </div>
         </div>
