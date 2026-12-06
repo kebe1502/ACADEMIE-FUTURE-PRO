@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
-import { auth, googleProvider } from '../firebase';
+import { auth, googleProvider, testConnection } from '../firebase';
 import {
   checkIsFirebaseAdmin,
   deleteClubConfigFromCloud,
@@ -999,6 +999,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     setCloudSync(prev => ({ ...prev, status: 'syncing' }));
     try {
+      const connected = await testConnection();
+      if (!connected) {
+        setCloudSync(prev => ({ ...prev, status: 'offline' }));
+        if (!silent) {
+          showToast(
+            'Connexion Cloud indisponible',
+            'Impossible de joindre le serveur Firebase pour le moment. Les données locales restent affichées.',
+            'alert'
+          );
+        }
+        return;
+      }
+
       const snapshot = await fetchAllPublicClubData();
       const { mergedMembers, mergedStaff } = applyPublicSnapshot(snapshot);
       if (isAdminLoggedInRef.current) {
