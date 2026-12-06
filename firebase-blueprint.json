@@ -1,0 +1,378 @@
+{
+  "entities": {
+    "ClubConfig": {
+      "title": "ClubConfig",
+      "description": "Configuration générale et identité visuelle publique du club ASC Dialloré.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "academyName": { "type": "string", "maxLength": 160 },
+        "formerName": { "type": "string", "maxLength": 120 },
+        "shortName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "initials": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "logoUrl": { "type": "string", "maxLength": 2048 },
+        "slogan": { "type": "string", "maxLength": 240 },
+        "founded": { "type": "number" },
+        "history": { "type": "string", "maxLength": 4000 },
+        "city": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "department": { "type": "string", "maxLength": 100 },
+        "region": { "type": "string", "maxLength": 100 },
+        "country": { "type": "string", "maxLength": 100 },
+        "stadium": { "type": "string", "maxLength": 160 },
+        "capacity": { "type": "string", "maxLength": 64 },
+        "president": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "presidentTitle": { "type": "string", "maxLength": 60 },
+        "presidentPhotoUrl": { "type": "string", "maxLength": 2048 },
+        "presidentWord": { "type": "string", "maxLength": 2000 },
+        "director": { "type": "string", "maxLength": 120 },
+        "currentStatus": { "type": "string", "maxLength": 160 },
+        "isHolidayPeriod": { "type": "boolean" },
+        "currentTournament": { "type": "string", "maxLength": 160 },
+        "tournamentStatus": { "type": "string", "maxLength": 160 },
+        "coach": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "coachRole": { "type": "string", "maxLength": 120 },
+        "coachBio": { "type": "string", "maxLength": 1500 },
+        "coachPhotoUrl": { "type": "string", "maxLength": 2048 },
+        "captain": { "type": "string", "maxLength": 120 },
+        "topScorer": { "type": "string", "maxLength": 120 },
+        "colors": { "type": "array" },
+        "bannerBackgroundUrl": { "type": "string", "maxLength": 2048 },
+        "headerBackgroundUrl": { "type": "string", "maxLength": 2048 },
+        "backgroundUrls": { "type": "object" },
+        "trophies": { "type": "array" },
+        "nextBigMatchInfo": { "type": "object" },
+        "lastMatchInfo": { "type": "object" },
+        "isPublic": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "shortName", "initials", "city", "president", "coach", "isPublic", "updatedAt"]
+    },
+    "Player": {
+      "title": "Player",
+      "description": "Profil sportif public d'un joueur de l'effectif.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "firstName": { "type": "string", "maxLength": 80 },
+        "lastName": { "type": "string", "maxLength": 80 },
+        "fullName": { "type": "string", "maxLength": 160 },
+        "number": { "type": "number" },
+        "position": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "positionDetail": { "type": "string", "maxLength": 80 },
+        "nationality": { "type": "string", "maxLength": 80 },
+        "countryCode": { "type": "string", "maxLength": 12 },
+        "flag": { "type": "string", "maxLength": 16 },
+        "age": { "type": "number" },
+        "birthDate": { "type": "string", "maxLength": 40 },
+        "height": { "type": "string", "maxLength": 32 },
+        "weight": { "type": "string", "maxLength": 32 },
+        "preferredFoot": { "type": "string", "maxLength": 32 },
+        "marketValue": { "type": "string", "maxLength": 48 },
+        "contractUntil": { "type": "string", "maxLength": 32 },
+        "joinedYear": { "type": "number" },
+        "photoUrl": { "type": "string", "maxLength": 2048 },
+        "appearances": { "type": "number" },
+        "minutesPlayed": { "type": "number" },
+        "goals": { "type": "number" },
+        "assists": { "type": "number" },
+        "cleanSheets": { "type": "number" },
+        "passAccuracy": { "type": "number" },
+        "tacklesPerGame": { "type": "number" },
+        "yellowCards": { "type": "number" },
+        "redCards": { "type": "number" },
+        "attributes": { "type": "object" },
+        "bio": { "type": "string", "maxLength": 2000 },
+        "previousClubs": { "type": "array" },
+        "honors": { "type": "array" },
+        "trophies": { "type": "array" },
+        "isCaptain": { "type": "boolean" },
+        "isTopScorer": { "type": "boolean" },
+        "status": { "type": "string", "maxLength": 64 },
+        "stats": { "type": "object" },
+        "isPublic": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "firstName", "lastName", "number", "position", "positionDetail", "nationality", "countryCode", "age", "photoUrl", "isPublic", "updatedAt"]
+    },
+    "Match": {
+      "title": "Match",
+      "description": "Rencontre officielle ou amicale du calendrier du club.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "competition": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "competitionBadge": { "type": "string", "maxLength": 64 },
+        "round": { "type": "string", "maxLength": 80 },
+        "date": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "time": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "timestamp": { "type": "number" },
+        "isHome": { "type": "boolean" },
+        "opponent": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "opponentShort": { "type": "string", "maxLength": 48 },
+        "opponentLogo": { "type": "string", "maxLength": 2048 },
+        "venue": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "status": { "type": "string", "enum": ["upcoming", "live", "finished"] },
+        "liveMinute": { "type": "number" },
+        "homeScore": { "type": "number" },
+        "awayScore": { "type": "number" },
+        "homeTeamName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "awayTeamName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "attendance": { "type": "string", "maxLength": 64 },
+        "referee": { "type": "string", "maxLength": 120 },
+        "ticketPriceFrom": { "type": "number" },
+        "ticketsAvailable": { "type": "boolean" },
+        "isForfeit": { "type": "boolean" },
+        "forfeitWinner": { "type": "string", "enum": ["home", "away"] },
+        "forfeitReason": { "type": "string", "maxLength": 500 },
+        "forfeitNote": { "type": "string", "maxLength": 500 },
+        "stats": { "type": "object" },
+        "events": { "type": "array" },
+        "lineupHome": { "type": "array" },
+        "lineupAway": { "type": "array" },
+        "formationHome": { "type": "string", "maxLength": 32 },
+        "formationAway": { "type": "string", "maxLength": 32 },
+        "isPublic": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "competition", "round", "date", "time", "timestamp", "isHome", "opponent", "opponentShort", "opponentLogo", "venue", "status", "homeTeamName", "awayTeamName", "isPublic", "updatedAt"]
+    },
+    "MemberPublic": {
+      "title": "MemberPublic",
+      "description": "Fiche publique d'un adhérent dans l'annuaire du club (sans données personnelles sensibles).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "membershipNumber": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "tier": { "type": "string", "enum": ["Supporter", "Adhérent", "Gold VIP", "Membre d’Honneur", "Socio"] },
+        "joinedDate": { "type": "string", "minLength": 1, "maxLength": 48 },
+        "city": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "avatarUrl": { "type": "string", "maxLength": 2048 },
+        "status": { "type": "string", "enum": ["Actif", "En attente", "Suspendu"] },
+        "isPublic": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "fullName", "membershipNumber", "tier", "joinedDate", "city", "avatarUrl", "status", "isPublic", "updatedAt"]
+    },
+    "MemberPrivateContact": {
+      "title": "MemberPrivateContact",
+      "description": "Coordonnées privées d'un membre isolées pour l'administration uniquement.",
+      "type": "object",
+      "properties": {
+        "memberId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 48 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberId", "updatedAt"]
+    },
+    "StaffPublic": {
+      "title": "StaffPublic",
+      "description": "Profil public d'un dirigeant ou membre du staff technique/médical (sans PII).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "role": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "category": { "type": "string", "enum": ["president", "technical", "medical", "administration"] },
+        "photoUrl": { "type": "string", "maxLength": 2048 },
+        "bio": { "type": "string", "maxLength": 1500 },
+        "order": { "type": "number" },
+        "diploma": { "type": "string", "maxLength": 160 },
+        "nationality": { "type": "string", "maxLength": 80 },
+        "flag": { "type": "string", "maxLength": 16 },
+        "status": { "type": "string", "enum": ["Actif", "En mission", "Honoraire"] },
+        "joinedDate": { "type": "string", "maxLength": 48 },
+        "isPublic": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "title", "role", "category", "photoUrl", "order", "isPublic", "updatedAt"]
+    },
+    "StaffPrivateContact": {
+      "title": "StaffPrivateContact",
+      "description": "Coordonnées privées d'un membre du staff isolées pour l'administration uniquement.",
+      "type": "object",
+      "properties": {
+        "staffId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "phone": { "type": "string", "maxLength": 48 },
+        "email": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["staffId", "updatedAt"]
+    },
+    "GalleryItem": {
+      "title": "GalleryItem",
+      "description": "Photo ou vidéo publiée dans la galerie officielle du club.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "enum": ["joueurs", "staff", "equipe", "matchs", "evenements"] },
+        "imageUrl": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "date": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "photographer": { "type": "string", "maxLength": 120 },
+        "mediaType": { "type": "string", "enum": ["photo", "video"] },
+        "videoUrl": { "type": "string", "maxLength": 2048 },
+        "duration": { "type": "string", "maxLength": 24 },
+        "isPublic": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "category", "imageUrl", "date", "isPublic", "updatedAt"]
+    },
+    "StandingsRow": {
+      "title": "StandingsRow",
+      "description": "Ligne officielle du classement du championnat.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "position": { "type": "number" },
+        "teamName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "logoUrl": { "type": "string", "maxLength": 2048 },
+        "played": { "type": "number" },
+        "won": { "type": "number" },
+        "drawn": { "type": "number" },
+        "lost": { "type": "number" },
+        "goalsFor": { "type": "number" },
+        "goalsAgainst": { "type": "number" },
+        "goalDifference": { "type": "number" },
+        "points": { "type": "number" },
+        "competition": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "isOurClub": { "type": "boolean" },
+        "form": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 240 },
+        "isPublic": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "position", "teamName", "played", "won", "drawn", "lost", "goalsFor", "goalsAgainst", "goalDifference", "points", "competition", "isPublic", "updatedAt"]
+    },
+    "TacticalFormation": {
+      "title": "TacticalFormation",
+      "description": "Schéma tactique et 11 de départ officiel.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "system": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "style": { "type": "string", "enum": ["offensif", "equilibre", "defensif", "possession", "contre-attaque"] },
+        "description": { "type": "string", "maxLength": 1200 },
+        "isDefault": { "type": "boolean" },
+        "coachNotes": { "type": "string", "maxLength": 1000 },
+        "keyPrinciples": { "type": "array" },
+        "starters": { "type": "array" },
+        "isPublic": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "system", "style", "description", "keyPrinciples", "starters", "isPublic", "updatedAt"]
+    },
+    "PlayerCV": {
+      "title": "PlayerCV",
+      "description": "Curriculum Vitae sportif officiel d'un joueur.",
+      "type": "object",
+      "properties": {
+        "playerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "generatedAt": { "type": "string", "maxLength": 64 },
+        "lastModifiedAt": { "type": "string", "maxLength": 64 },
+        "lastModifiedBy": { "type": "string", "maxLength": 120 },
+        "isCustomized": { "type": "boolean" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "summary": { "type": "string", "maxLength": 2000 },
+        "dominantFoot": { "type": "string", "maxLength": 32 },
+        "secondaryPositions": { "type": "array" },
+        "careerHistory": { "type": "array" },
+        "strengths": { "type": "array" },
+        "areasOfImprovement": { "type": "array" },
+        "physicalMetrics": { "type": "object" },
+        "coachEvaluation": { "type": "object" },
+        "educationAndLanguages": { "type": "object" },
+        "keyDistinctions": { "type": "array" },
+        "contactReferent": { "type": "object" },
+        "isPublic": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["playerId", "generatedAt", "isCustomized", "title", "summary", "dominantFoot", "isPublic", "updatedAt"]
+    },
+    "DeletedDefaultMarker": {
+      "title": "DeletedDefaultMarker",
+      "description": "Marqueur indiquant qu'un élément de modèle intégré a été supprimé par l'administrateur.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "collectionName": { "type": "string", "enum": ["players", "matches", "members", "staff", "gallery", "standings", "tactical_formations"] },
+        "isPublic": { "type": "boolean" },
+        "deletedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "collectionName", "isPublic", "deletedAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Compte administrateur autorisé à modifier les données du club.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "addedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/club_config/{configId}": {
+      "schema": { "$ref": "#/entities/ClubConfig" },
+      "description": "Document de configuration globale du club (club_config/main)."
+    },
+    "/players/{playerId}": {
+      "schema": { "$ref": "#/entities/Player" },
+      "description": "Collection des joueurs de l'effectif."
+    },
+    "/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/Match" },
+      "description": "Collection des matchs du club."
+    },
+    "/members/{memberId}": {
+      "schema": { "$ref": "#/entities/MemberPublic" },
+      "description": "Annuaire public des membres du club."
+    },
+    "/members/{memberId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/MemberPrivateContact" },
+      "description": "Coordonnées privées (email, téléphone, notes) réservées à l'administration."
+    },
+    "/staff/{staffId}": {
+      "schema": { "$ref": "#/entities/StaffPublic" },
+      "description": "Organigramme public du staff et de la direction."
+    },
+    "/staff/{staffId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/StaffPrivateContact" },
+      "description": "Coordonnées privées du staff réservées à l'administration."
+    },
+    "/gallery/{photoId}": {
+      "schema": { "$ref": "#/entities/GalleryItem" },
+      "description": "Galerie photos et vidéos officielle."
+    },
+    "/standings/{rowId}": {
+      "schema": { "$ref": "#/entities/StandingsRow" },
+      "description": "Lignes du classement officiel du championnat."
+    },
+    "/tactical_formations/{formationId}": {
+      "schema": { "$ref": "#/entities/TacticalFormation" },
+      "description": "Schémas tactiques et compositions."
+    },
+    "/player_cvs/{playerId}": {
+      "schema": { "$ref": "#/entities/PlayerCV" },
+      "description": "CV sportifs personnalisés des joueurs."
+    },
+    "/deleted_defaults/{itemId}": {
+      "schema": { "$ref": "#/entities/DeletedDefaultMarker" },
+      "description": "Identifiants des éléments modèles initiaux supprimés par un administrateur."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Liste des administrateurs autorisés."
+    }
+  }
+}

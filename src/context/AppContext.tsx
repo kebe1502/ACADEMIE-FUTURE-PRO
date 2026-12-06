@@ -1,4 +1,31 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import { auth, googleProvider } from '../firebase';
+import {
+  checkIsFirebaseAdmin,
+  deleteClubConfigFromCloud,
+  deleteGalleryItemFromCloud,
+  deleteMatchFromCloud,
+  deleteMemberFromCloud,
+  deletePlayerCVFromCloud,
+  deletePlayerFromCloud,
+  deleteStaffFromCloud,
+  deleteStandingsRowFromCloud,
+  deleteTacticalFormationFromCloud,
+  fetchAdminPrivateContacts,
+  fetchAllPublicClubData,
+  saveAllTacticalFormationsToCloud,
+  saveClubConfigToCloud,
+  saveGalleryItemToCloud,
+  saveMatchToCloud,
+  saveMemberToCloud,
+  savePlayerCVToCloud,
+  savePlayerToCloud,
+  saveStaffToCloud,
+  saveStandingsOrderToCloud,
+  saveStandingsRowToCloud,
+  saveTacticalFormationToCloud,
+} from '../services/firestoreClubService';
 import {
   Language,
   ThemeAccent,
@@ -24,7 +51,6 @@ import { generateDefaultPlayerCV } from '../utils/playerCvGenerator';
 import { translations } from '../data/translations';
 import {
   CLUB_INFO,
-  PLAYERS_DATA,
   MATCHES_DATA,
   INITIAL_ROSTER_TEMPLATES,
   STAFF_DATA,
@@ -113,18 +139,14 @@ interface AppContextType {
   showToast: (title: string, message: string, type?: 'info' | 'success' | 'alert' | 'goal') => void;
   removeToast: (id: string) => void;
 
-  // Admin & Data Management
+  // Admin & Data Management (Firebase Google Auth)
   isAdminLoggedIn: boolean;
-  adminAuthStatus: {
-    loading: boolean;
-    configured: boolean;
-    claimed: boolean;
-  };
-  refreshAdminAuthStatus: () => Promise<void>;
-  loginAdmin: (password: string) => Promise<boolean>;
-  claimAdminPassword: (password: string) => Promise<boolean>;
-  logoutAdmin: () => void;
-  changeAdminPassword: (newPwd: string) => Promise<boolean>;
+  authReady: boolean;
+  isAdminChecking: boolean;
+  firebaseUser: User | null;
+  adminAuthError: string | null;
+  loginAdminWithGoogle: () => Promise<boolean>;
+  logoutAdmin: () => Promise<void>;
   isAdminLoginModalOpen: boolean;
   setIsAdminLoginModalOpen: (open: boolean) => void;
 
@@ -543,54 +565,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
 
-  useEffect(() => {
-    const handleOnline = () => {
-      setIsOnline(true);
-      showToast('Connexion rétablie', 'Vous êtes de nouveau en ligne. Synchronisation effectuée.', 'success');
-      triggerCloudSync();
-    };
-    const handleOffline = () => {
-      setIsOnline(false);
-      showToast('Mode Hors Ligne', 'Connexion coupée. Les données et statistiques en cache restent accessibles.', 'alert');
-    };
-
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-    };
-  }, []);
+  const formatSyncTime = () => {
+    const now = new Date();
+    return `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}:${now.getSeconds().toString().padStart(2, '0')}`;
+  };
 
   // Cloud Sync
   const [cloudSync, setCloudSync] = useState<CloudSyncState>({
-    status: 'synced',
-    lastSyncedAt: 'À l’instant',
+    status: typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'syncing',
+    lastSyncedAt: 'Connexion...',
     pendingChangesCount: 0,
   });
-
-  const triggerCloudSync = async () => {
-    if (!isOnline) {
-      setCloudSync(prev => ({ ...prev, status: 'offline' }));
-      return;
-    }
-
-    setCloudSync(prev => ({ ...prev, status: 'syncing' }));
-    
-    // Simulate real cloud sync handshake with storage & server state
-    await new Promise(resolve => setTimeout(resolve, 800));
-
-    const now = new Date();
-    const timeString = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}:${now.getSeconds().toString().padStart(2, '0')}`;
-
-    setCloudSync({
-      status: 'synced',
-      lastSyncedAt: timeString,
-      pendingChangesCount: 0,
-    });
-
-    showToast('Synchronisation Cloud', `Données synchronisées avec succès (${timeString})`, 'info');
-  };
 
   // Toasts
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -608,171 +593,90 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setToasts(prev => prev.filter(t => t.id !== id));
   };
 
-  // Admin Authentication State (token kept strictly in React memory; verified on server via /api/admin-auth)
-  const [adminToken, setAdminToken] = useState<string | null>(null);
-  const isAdminLoggedIn = Boolean(adminToken);
-
-  const [adminAuthStatus, setAdminAuthStatus] = useState<{
-    loading: boolean;
-    configured: boolean;
-    claimed: boolean;
-  }>({
-    loading: true,
-    configured: false,
-    claimed: false,
-  });
-
+  // Firebase Admin Authentication State
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [isAdminLoggedIn, setIsAdminLoggedIn] = useState(false);
+  const [authReady, setAuthReady] = useState(false);
+  const [isAdminChecking, setIsAdminChecking] = useState(true);
+  const [adminAuthError, setAdminAuthError] = useState<string | null>(null);
   const [isAdminLoginModalOpen, setIsAdminLoginModalOpen] = useState(false);
+  const isAdminLoggedInRef = useRef(false);
+  isAdminLoggedInRef.current = isAdminLoggedIn;
 
-  const refreshAdminAuthStatus = async () => {
-    try {
-      const headers: Record<string, string> = {};
-      if (adminToken) {
-        headers.Authorization = `Bearer ${adminToken}`;
+  // Built-in default ID sets for tombstone tracking on delete
+  const DEFAULT_PLAYER_IDS = new Set(INITIAL_ROSTER_TEMPLATES.map(p => p.id));
+  const DEFAULT_MATCH_IDS = new Set(MATCHES_DATA.map(m => m.id));
+  const DEFAULT_MEMBER_IDS = new Set(MEMBERS_DATA.map(m => m.id));
+  const DEFAULT_STAFF_IDS = new Set(STAFF_DATA.map(s => s.id));
+  const DEFAULT_GALLERY_IDS = new Set(GALLERY_DATA.map(g => g.id));
+  const DEFAULT_STANDINGS_IDS = new Set(INITIAL_STANDINGS_DATA.map(s => s.id));
+  const DEFAULT_TACTIC_IDS = new Set(INITIAL_TACTICAL_FORMATIONS.map(f => f.id));
+
+  function mergeWithDefaults<T extends { id: string }>(
+    defaults: T[],
+    cloudItems: T[],
+    deletedIds: Set<string>,
+    prependExtraCloud = false
+  ): T[] {
+    const cloudMap = new Map<string, T>();
+    for (const item of cloudItems) {
+      if (item?.id) {
+        cloudMap.set(item.id, item);
       }
-      const res = await fetch('/api/admin-auth', { headers, cache: 'no-store' });
-      if (!res.ok) {
-        setAdminAuthStatus(prev => ({ ...prev, loading: false }));
-        return;
+    }
+
+    const mergedDefaults: T[] = [];
+    for (const def of defaults) {
+      if (deletedIds.has(def.id)) {
+        cloudMap.delete(def.id);
+        continue;
       }
-      const data = await res.json();
-      setAdminAuthStatus({
-        loading: false,
-        configured: Boolean(data.configured),
-        claimed: Boolean(data.claimed),
-      });
-      if (adminToken && !data.authenticated) {
-        setAdminToken(null);
+      const override = cloudMap.get(def.id);
+      if (override) {
+        mergedDefaults.push({ ...def, ...override });
+        cloudMap.delete(def.id);
+      } else {
+        mergedDefaults.push(def);
       }
-    } catch {
-      setAdminAuthStatus(prev => ({ ...prev, loading: false }));
     }
-  };
 
-  useEffect(() => {
-    // Purge any legacy client-stored admin secrets/flags from previous builds
-    try {
-      localStorage.removeItem('diallore_admin_pwd');
-      sessionStorage.removeItem('diallore_admin_logged');
-    } catch {
-      // ignore storage access errors
-    }
-    void refreshAdminAuthStatus();
-  }, []);
+    const extraCloud = Array.from(cloudMap.values()).filter(item => !deletedIds.has(item.id));
+    return prependExtraCloud ? [...extraCloud, ...mergedDefaults] : [...mergedDefaults, ...extraCloud];
+  }
 
-  const loginAdmin = async (passwordInput: string): Promise<boolean> => {
-    const cleaned = passwordInput.trim();
-    if (!cleaned) {
-      showToast('Mot de passe requis', 'Veuillez saisir votre mot de passe administrateur.', 'alert');
-      return false;
-    }
-    try {
-      const res = await fetch('/api/admin-auth', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'login', password: cleaned }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data?.ok && typeof data?.token === 'string') {
-        setAdminToken(data.token);
-        setAdminAuthStatus({
-          loading: false,
-          configured: Boolean(data.configured),
-          claimed: true,
-        });
-        showToast('Connexion réussie', 'Bienvenue dans le panneau d’administration de l’ASC Dialloré.', 'success');
-        return true;
+  const normalizeMatchLogos = (list: Match[]): Match[] =>
+    list.map(m => {
+      const updated = { ...m };
+      if (updated.id === 'm-ongam-1' || updated.opponent?.includes('ESCALE')) {
+        updated.opponentLogo = '/asc-escale.svg';
+        updated.opponent = 'ASC ESCALE DE MBACKÉ';
+        updated.awayTeamName = 'ASC ESCALE DE MBACKÉ';
+        updated.homeTeamName = 'ASC Dialloré';
       }
-      showToast(
-        'Accès refusé',
-        data?.error || 'Le mot de passe administrateur saisi est invalide.',
-        'alert'
-      );
-      return false;
-    } catch {
-      showToast('Erreur réseau', 'Impossible de joindre le serveur d’authentification.', 'alert');
-      return false;
-    }
-  };
-
-  const claimAdminPassword = async (passwordInput: string): Promise<boolean> => {
-    const cleaned = passwordInput.trim();
-    if (cleaned.length < 6) {
-      showToast('Erreur', 'Le mot de passe doit contenir au moins 6 caractères.', 'alert');
-      return false;
-    }
-    try {
-      const res = await fetch('/api/admin-auth', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'claim', password: cleaned }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data?.ok && typeof data?.token === 'string') {
-        setAdminToken(data.token);
-        setAdminAuthStatus({
-          loading: false,
-          configured: Boolean(data.configured),
-          claimed: true,
-        });
-        showToast(
-          'Accès administrateur activé',
-          'Votre mot de passe administrateur a été configuré et sécurisé côté serveur.',
-          'success'
-        );
-        return true;
+      if (updated.opponent?.includes('Manko')) {
+        updated.opponentLogo = '/asc-manko.svg';
+        updated.awayTeamName = updated.isHome ? 'ASC Manko' : updated.awayTeamName;
+        updated.homeTeamName = !updated.isHome ? 'ASC Manko' : updated.homeTeamName;
       }
-      showToast('Erreur', data?.error || 'Impossible de configurer l’accès administrateur.', 'alert');
-      return false;
-    } catch {
-      showToast('Erreur réseau', 'Impossible de joindre le serveur d’authentification.', 'alert');
-      return false;
-    }
-  };
-
-  const logoutAdmin = () => {
-    setAdminToken(null);
-    showToast('Déconnexion', 'Vous avez été déconnecté de l’espace administrateur.', 'info');
-  };
-
-  const changeAdminPassword = async (newPwd: string): Promise<boolean> => {
-    const cleaned = newPwd.trim();
-    if (cleaned.length < 6) {
-      showToast('Erreur', 'Le mot de passe doit contenir au moins 6 caractères.', 'alert');
-      return false;
-    }
-    if (!adminToken) {
-      showToast('Session requise', 'Veuillez vous reconnecter en tant qu’administrateur.', 'alert');
-      return false;
-    }
-    try {
-      const res = await fetch('/api/admin-auth', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
-        },
-        body: JSON.stringify({ action: 'change', newPassword: cleaned }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data?.ok && typeof data?.token === 'string') {
-        setAdminToken(data.token);
-        showToast(
-          'Mot de passe mis à jour',
-          'Le nouveau mot de passe administrateur a été enregistré sur le serveur.',
-          'success'
-        );
-        return true;
+      if (updated.opponent?.includes('Diambars')) {
+        updated.opponentLogo = '/diambars-touba.svg';
       }
-      showToast('Erreur', data?.error || 'Impossible de modifier le mot de passe.', 'alert');
-      return false;
-    } catch {
-      showToast('Erreur réseau', 'Impossible de joindre le serveur d’authentification.', 'alert');
-      return false;
-    }
-  };
+      if (updated.opponent?.includes('Touba Football Club') || updated.opponent?.includes('Touba FC')) {
+        updated.opponentLogo = '/touba-fc.svg';
+      }
+      if (updated.opponent?.includes('Élite Mbacké') || updated.opponent?.includes('Elite Mbacke')) {
+        updated.opponentLogo = '/elite-mbacke.svg';
+      }
+      if (updated.homeTeamName === 'Académie Future Pro' || updated.homeTeamName === 'ASC Dialloré') {
+        updated.homeTeamName = 'ASC Dialloré';
+      }
+      if (updated.awayTeamName === 'Académie Future Pro' || updated.awayTeamName === 'ASC Dialloré') {
+        updated.awayTeamName = 'ASC Dialloré';
+      }
+      return updated;
+    });
 
-  // Club Information (Dynamic & Editable)
+  // Club Information (Dynamic & Cloud-synced)
   const [clubInfo, setClubInfo] = useState<ClubInfo>(() => {
     try {
       const saved = localStorage.getItem('diallore_club_info');
@@ -793,30 +697,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return CLUB_INFO as ClubInfo;
   });
 
-  const updateClubInfo = (info: Partial<ClubInfo>) => {
-    setClubInfo(prev => {
-      const updated = { ...prev, ...info };
-      try {
-        localStorage.setItem('diallore_club_info', JSON.stringify(updated));
-      } catch (e) {
-        console.error(e);
-      }
-      return updated;
-    });
-    showToast('Club mis à jour', 'Les informations du club ont été modifiées avec succès.', 'success');
-  };
-
-  const resetClubInfo = () => {
-    setClubInfo(CLUB_INFO as ClubInfo);
-    try {
-      localStorage.removeItem('diallore_club_info');
-    } catch (e) {
-      console.error(e);
-    }
-    showToast('Réinitialisation', 'Les informations du club ont été réinitialisées aux valeurs par défaut.', 'info');
-  };
-
-  // Players Roster (Dynamic & Editable)
+  // Players Roster
   const [players, setPlayers] = useState<Player[]>(() => {
     try {
       const saved = localStorage.getItem('diallore_players_data');
@@ -830,86 +711,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return INITIAL_ROSTER_TEMPLATES;
   });
 
-  const savePlayers = (newPlayers: Player[]) => {
-    setPlayers(newPlayers);
-    try {
-      localStorage.setItem('diallore_players_data', JSON.stringify(newPlayers));
-    } catch (e) {
-      console.error(e);
-    }
-  };
-
-  const addPlayer = (player: Player) => {
-    const updated = [...players, player];
-    savePlayers(updated);
-    showToast('Joueur ajouté', `${player.name} a été ajouté à l'effectif.`, 'success');
-  };
-
-  const updatePlayer = (id: string, updatedFields: Partial<Player>) => {
-    const updated = players.map(p => (p.id === id ? { ...p, ...updatedFields } : p));
-    savePlayers(updated);
-    showToast('Joueur mis à jour', 'Le profil du joueur a été enregistré.', 'success');
-  };
-
-  const deletePlayer = (id: string) => {
-    const playerToDelete = players.find(p => p.id === id);
-    const updated = players.filter(p => p.id !== id);
-    savePlayers(updated);
-    showToast('Joueur supprimé', `${playerToDelete?.name || 'Le joueur'} a été retiré de l'effectif.`, 'info');
-  };
-
-  const clearAllPlayers = () => {
-    savePlayers([]);
-    showToast('Effectif effacé', 'Tous les profils des joueurs ont été effacés.', 'info');
-  };
-
-  const restoreTemplatePlayers = () => {
-    savePlayers(INITIAL_ROSTER_TEMPLATES);
-    showToast('Modèles restaurés', 'Les profils de modèle de l’effectif ont été restaurés.', 'success');
-  };
-
-  // Matches (Dynamic & Editable)
+  // Matches
   const [matches, setMatches] = useState<Match[]>(() => {
     try {
       const saved = localStorage.getItem('diallore_matches_data');
       if (saved) {
         const parsed: Match[] = JSON.parse(saved);
-        return parsed.map(m => {
-          let updated = { ...m };
-          // If match contains Escale
-          if (updated.id === 'm-ongam-1' || updated.opponent?.includes('ESCALE')) {
-            updated.opponentLogo = '/asc-escale.svg';
-            updated.opponent = 'ASC ESCALE DE MBACKÉ';
-            updated.awayTeamName = 'ASC ESCALE DE MBACKÉ';
-            updated.homeTeamName = 'ASC Dialloré';
-          }
-          // If match contains Manko
-          if (updated.opponent?.includes('Manko')) {
-            updated.opponentLogo = '/asc-manko.svg';
-            updated.awayTeamName = updated.isHome ? 'ASC Manko' : updated.awayTeamName;
-            updated.homeTeamName = !updated.isHome ? 'ASC Manko' : updated.homeTeamName;
-          }
-          // If match contains Diambars Touba
-          if (updated.opponent?.includes('Diambars')) {
-            updated.opponentLogo = '/diambars-touba.svg';
-          }
-          // If match contains Touba FC
-          if (updated.opponent?.includes('Touba Football Club') || updated.opponent?.includes('Touba FC')) {
-            updated.opponentLogo = '/touba-fc.svg';
-          }
-          // If match contains Élite Mbacké
-          if (updated.opponent?.includes('Élite Mbacké') || updated.opponent?.includes('Elite Mbacke')) {
-            updated.opponentLogo = '/elite-mbacke.svg';
-          }
-          // Ensure club logo/name is consistent for home team
-          if (updated.homeTeamName === 'Académie Future Pro' || updated.homeTeamName === 'ASC Dialloré') {
-            updated.homeTeamName = 'ASC Dialloré';
-          }
-          if (updated.awayTeamName === 'Académie Future Pro' || updated.awayTeamName === 'ASC Dialloré') {
-            updated.awayTeamName = 'ASC Dialloré';
-          }
-          return updated;
-        });
+        if (Array.isArray(parsed)) return normalizeMatchLogos(parsed);
       }
     } catch (e) {
       console.error(e);
@@ -917,34 +725,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return MATCHES_DATA;
   });
 
-  const saveMatches = (newMatches: Match[]) => {
-    setMatches(newMatches);
-    try {
-      localStorage.setItem('diallore_matches_data', JSON.stringify(newMatches));
-    } catch (e) {
-      console.error(e);
-    }
-  };
-
-  const updateMatch = (id: string, updatedFields: Partial<Match>) => {
-    const updated = matches.map(m => (m.id === id ? { ...m, ...updatedFields } : m));
-    saveMatches(updated);
-    showToast('Match mis à jour', 'Les informations du match ont été enregistrées.', 'success');
-  };
-
-  const addMatch = (match: Match) => {
-    const updated = [match, ...matches];
-    saveMatches(updated);
-    showToast('Match programmé', 'La nouvelle rencontre a été ajoutée.', 'success');
-  };
-
-  const deleteMatch = (id: string) => {
-    const updated = matches.filter(m => m.id !== id);
-    saveMatches(updated);
-    showToast('Match supprimé', 'La rencontre a été retirée.', 'info');
-  };
-
-  // Club Members Directory & Persistence
+  // Club Members Directory
   const [members, setMembers] = useState<ClubMember[]>(() => {
     try {
       const saved = localStorage.getItem('diallore_club_members');
@@ -957,6 +738,570 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     return MEMBERS_DATA;
   });
+
+  // Staff & Management
+  const [staff, setStaff] = useState<StaffMember[]>(() => {
+    try {
+      const saved = localStorage.getItem('diallore_club_staff');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch (e) {
+      console.error(e);
+    }
+    return STAFF_DATA;
+  });
+
+  // Photo Gallery
+  const [gallery, setGallery] = useState<GalleryPhoto[]>(() => {
+    try {
+      const saved = localStorage.getItem('diallore_gallery_photos');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch (e) {
+      console.error(e);
+    }
+    return GALLERY_DATA;
+  });
+
+  // Player CVs
+  const [playerCvs, setPlayerCvs] = useState<Record<string, PlayerCV>>(() => {
+    try {
+      const saved = localStorage.getItem('diallore_player_cvs');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (typeof parsed === 'object' && parsed !== null) return parsed;
+      }
+    } catch (e) {
+      console.error(e);
+    }
+    return {};
+  });
+
+  // Standings
+  const [standings, setStandings] = useState<StandingsRow[]>(() => {
+    try {
+      const saved = localStorage.getItem('diallore_standings');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch (e) {
+      console.error(e);
+    }
+    return INITIAL_STANDINGS_DATA;
+  });
+
+  // Tactical Formations
+  const [tacticalFormations, setTacticalFormations] = useState<TacticalFormation[]>(() => {
+    try {
+      const saved = localStorage.getItem('diallore_tactical_formations');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch (e) {
+      console.error(e);
+    }
+    return INITIAL_TACTICAL_FORMATIONS;
+  });
+
+  const [activeFormationId, setActiveFormationIdState] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem('diallore_active_formation_id');
+      if (saved) return saved;
+    } catch (e) {
+      console.error(e);
+    }
+    return 'tac-433-elite';
+  });
+
+  const setActiveFormationId = (id: string) => {
+    setActiveFormationIdState(id);
+    try {
+      localStorage.setItem('diallore_active_formation_id', id);
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const applyPublicSnapshot = (snapshot: Awaited<ReturnType<typeof fetchAllPublicClubData>>) => {
+    const deletedByCol = {
+      players: new Set<string>(),
+      matches: new Set<string>(),
+      members: new Set<string>(),
+      staff: new Set<string>(),
+      gallery: new Set<string>(),
+      standings: new Set<string>(),
+      tactical_formations: new Set<string>(),
+    };
+
+    for (const marker of snapshot.deletedDefaults) {
+      const prefix = `${marker.collectionName}-`;
+      const originalId = marker.id.startsWith(prefix) ? marker.id.slice(prefix.length) : marker.id;
+      if (marker.collectionName in deletedByCol) {
+        deletedByCol[marker.collectionName].add(originalId);
+      }
+    }
+
+    if (snapshot.clubConfig) {
+      const mergedClub: ClubInfo = {
+        ...(CLUB_INFO as ClubInfo),
+        ...snapshot.clubConfig,
+        backgroundUrls: {
+          ...CLUB_INFO.backgroundUrls,
+          ...(snapshot.clubConfig.backgroundUrls || {}),
+        },
+      };
+      setClubInfo(mergedClub);
+      try {
+        localStorage.setItem('diallore_club_info', JSON.stringify(mergedClub));
+      } catch {
+        // ignore quota
+      }
+    }
+
+    const mergedPlayers = mergeWithDefaults(
+      INITIAL_ROSTER_TEMPLATES,
+      snapshot.players,
+      deletedByCol.players,
+      false
+    );
+    setPlayers(mergedPlayers);
+    try {
+      localStorage.setItem('diallore_players_data', JSON.stringify(mergedPlayers));
+    } catch {
+      // ignore quota
+    }
+
+    const mergedMatches = normalizeMatchLogos(
+      mergeWithDefaults(MATCHES_DATA, snapshot.matches, deletedByCol.matches, true)
+    );
+    setMatches(mergedMatches);
+    try {
+      localStorage.setItem('diallore_matches_data', JSON.stringify(mergedMatches));
+    } catch {
+      // ignore quota
+    }
+
+    const mergedMembers = mergeWithDefaults(
+      MEMBERS_DATA,
+      snapshot.members,
+      deletedByCol.members,
+      true
+    );
+    setMembers(mergedMembers);
+    try {
+      localStorage.setItem('diallore_club_members', JSON.stringify(mergedMembers));
+    } catch {
+      // ignore quota
+    }
+
+    const mergedStaff = mergeWithDefaults(
+      STAFF_DATA,
+      snapshot.staff,
+      deletedByCol.staff,
+      false
+    ).sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
+    setStaff(mergedStaff);
+    try {
+      localStorage.setItem('diallore_club_staff', JSON.stringify(mergedStaff));
+    } catch {
+      // ignore quota
+    }
+
+    const mergedGallery = mergeWithDefaults(
+      GALLERY_DATA,
+      snapshot.gallery,
+      deletedByCol.gallery,
+      true
+    );
+    setGallery(mergedGallery);
+    try {
+      localStorage.setItem('diallore_gallery_photos', JSON.stringify(mergedGallery));
+    } catch {
+      // ignore quota
+    }
+
+    const mergedStandings = mergeWithDefaults(
+      INITIAL_STANDINGS_DATA,
+      snapshot.standings,
+      deletedByCol.standings,
+      false
+    ).sort((a, b) => a.position - b.position);
+    setStandings(mergedStandings);
+    try {
+      localStorage.setItem('diallore_standings', JSON.stringify(mergedStandings));
+    } catch {
+      // ignore quota
+    }
+
+    const mergedFormations = mergeWithDefaults(
+      INITIAL_TACTICAL_FORMATIONS,
+      snapshot.tacticalFormations,
+      deletedByCol.tactical_formations,
+      true
+    );
+    setTacticalFormations(mergedFormations);
+    try {
+      localStorage.setItem('diallore_tactical_formations', JSON.stringify(mergedFormations));
+    } catch {
+      // ignore quota
+    }
+
+    if (Object.keys(snapshot.playerCvs).length > 0) {
+      setPlayerCvs(prev => {
+        const next = { ...prev, ...snapshot.playerCvs };
+        try {
+          localStorage.setItem('diallore_player_cvs', JSON.stringify(next));
+        } catch {
+          // ignore quota
+        }
+        return next;
+      });
+    }
+
+    return { mergedMembers, mergedStaff };
+  };
+
+  const hydrateAdminPrivateContacts = async (
+    memberList: ClubMember[],
+    staffList: StaffMember[]
+  ) => {
+    try {
+      const { memberContacts, staffContacts } = await fetchAdminPrivateContacts(
+        memberList.map(m => m.id),
+        staffList.map(s => s.id)
+      );
+      if (Object.keys(memberContacts).length > 0) {
+        setMembers(prev =>
+          prev.map(m => (memberContacts[m.id] ? { ...m, ...memberContacts[m.id] } : m))
+        );
+      }
+      if (Object.keys(staffContacts).length > 0) {
+        setStaff(prev =>
+          prev.map(s => (staffContacts[s.id] ? { ...s, ...staffContacts[s.id] } : s))
+        );
+      }
+    } catch (err) {
+      console.error('Failed to load private admin contacts:', err);
+    }
+  };
+
+  const triggerCloudSync = async (silent = false) => {
+    if (!isOnline) {
+      setCloudSync(prev => ({ ...prev, status: 'offline' }));
+      return;
+    }
+
+    setCloudSync(prev => ({ ...prev, status: 'syncing' }));
+    try {
+      const snapshot = await fetchAllPublicClubData();
+      const { mergedMembers, mergedStaff } = applyPublicSnapshot(snapshot);
+      if (isAdminLoggedInRef.current) {
+        await hydrateAdminPrivateContacts(mergedMembers, mergedStaff);
+      }
+
+      const timeString = formatSyncTime();
+      setCloudSync({
+        status: 'synced',
+        lastSyncedAt: timeString,
+        pendingChangesCount: 0,
+      });
+
+      if (!silent) {
+        showToast('Base de données Cloud', `Données synchronisées en ligne (${timeString})`, 'info');
+      }
+    } catch (err) {
+      console.error('Cloud sync failed:', err);
+      setCloudSync(prev => ({ ...prev, status: 'error' }));
+      if (!silent) {
+        showToast('Synchronisation', 'Impossible de charger les dernières données en ligne.', 'alert');
+      }
+    }
+  };
+
+  const membersRef = useRef(members);
+  membersRef.current = members;
+  const staffRef = useRef(staff);
+  staffRef.current = staff;
+
+  // Online / Offline Detection
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOnline(true);
+      showToast('Connexion rétablie', 'Vous êtes de nouveau en ligne. Synchronisation en cours...', 'success');
+      void triggerCloudSync(true);
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+      setCloudSync(prev => ({ ...prev, status: 'offline' }));
+      showToast('Mode Hors Ligne', 'Connexion coupée. Les données en cache restent accessibles.', 'alert');
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  // Initial Cloud Fetch + Auth Listener
+  useEffect(() => {
+    try {
+      localStorage.removeItem('diallore_admin_pwd');
+      sessionStorage.removeItem('diallore_admin_logged');
+    } catch {
+      // ignore storage access errors
+    }
+
+    void triggerCloudSync(true);
+
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      setFirebaseUser(user);
+      if (!user) {
+        isAdminLoggedInRef.current = false;
+        setIsAdminLoggedIn(false);
+        setAdminAuthError(null);
+        setIsAdminChecking(false);
+        setAuthReady(true);
+        return;
+      }
+
+      setIsAdminChecking(true);
+      try {
+        const allowed = await checkIsFirebaseAdmin(user);
+        isAdminLoggedInRef.current = allowed;
+        setIsAdminLoggedIn(allowed);
+        if (allowed) {
+          setAdminAuthError(null);
+          await hydrateAdminPrivateContacts(membersRef.current, staffRef.current);
+        } else {
+          setAdminAuthError(
+            `Le compte ${user.email || user.uid} n'est pas autorisé comme administrateur.`
+          );
+        }
+      } catch (err) {
+        console.error('Admin verification failed:', err);
+        isAdminLoggedInRef.current = false;
+        setIsAdminLoggedIn(false);
+        setAdminAuthError('Impossible de vérifier les droits administrateur.');
+      } finally {
+        setIsAdminChecking(false);
+        setAuthReady(true);
+      }
+    });
+
+    return () => unsubscribe();
+  }, []);
+
+  const loginAdminWithGoogle = async (): Promise<boolean> => {
+    setAdminAuthError(null);
+    setIsAdminChecking(true);
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      const allowed = await checkIsFirebaseAdmin(cred.user);
+      setFirebaseUser(cred.user);
+      setIsAdminLoggedIn(allowed);
+      if (allowed) {
+        setAdminAuthError(null);
+        await hydrateAdminPrivateContacts(members, staff);
+        showToast('Connexion réussie', `Bienvenue ${cred.user.displayName || cred.user.email} dans l'espace administrateur.`, 'success');
+        return true;
+      }
+      const msg = `Le compte ${cred.user.email || cred.user.uid} n'a pas accès à l'administration.`;
+      setAdminAuthError(msg);
+      showToast('Accès refusé', msg, 'alert');
+      return false;
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code;
+      if (code === 'auth/popup-closed-by-user') {
+        setAdminAuthError('Fenêtre de connexion fermée avant validation.');
+      } else if (code === 'auth/unauthorized-domain') {
+        setAdminAuthError('Ce domaine doit être autorisé dans Firebase Console → Authentication → Settings → Authorized domains.');
+        showToast('Domaine non autorisé', 'Ajoutez ce domaine dans Firebase Console (Authentication → Authorized domains).', 'alert');
+      } else {
+        setAdminAuthError('Erreur lors de la connexion Google.');
+        showToast('Erreur de connexion', 'Impossible de finaliser la connexion Google.', 'alert');
+      }
+      return false;
+    } finally {
+      setIsAdminChecking(false);
+    }
+  };
+
+  const logoutAdmin = async (): Promise<void> => {
+    try {
+      await signOut(auth);
+      setIsAdminLoggedIn(false);
+      setFirebaseUser(null);
+      setAdminAuthError(null);
+      // Reload public snapshot without admin PII
+      await triggerCloudSync(true);
+      showToast('Déconnexion', 'Vous avez été déconnecté de l’espace administrateur.', 'info');
+    } catch (err) {
+      console.error('Sign out error:', err);
+      showToast('Erreur', 'Impossible de vous déconnecter.', 'alert');
+    }
+  };
+
+  const runCloudWrite = async (
+    task: () => Promise<{ skippedDataUrl?: boolean } | void>
+  ) => {
+    setCloudSync(prev => ({ ...prev, status: 'syncing' }));
+    try {
+      const res = await task();
+      setCloudSync({
+        status: 'synced',
+        lastSyncedAt: formatSyncTime(),
+        pendingChangesCount: 0,
+      });
+      if (res && res.skippedDataUrl) {
+        showToast(
+          'Image locale non synchronisée',
+          'Utilisez une URL image (https://...) pour que tous les visiteurs la voient en ligne.',
+          'alert'
+        );
+      }
+    } catch (err) {
+      console.error('Cloud write failed:', err);
+      setCloudSync(prev => ({ ...prev, status: 'error' }));
+      showToast(
+        'Sauvegarde Cloud impossible',
+        'Vérifiez votre connexion et votre session administrateur Google.',
+        'alert'
+      );
+    }
+  };
+
+  const updateClubInfo = (info: Partial<ClubInfo>) => {
+    setClubInfo(prev => {
+      const updated = { ...prev, ...info };
+      try {
+        localStorage.setItem('diallore_club_info', JSON.stringify(updated));
+      } catch (e) {
+        console.error(e);
+      }
+      void runCloudWrite(() => saveClubConfigToCloud(updated));
+      return updated;
+    });
+    showToast('Club mis à jour', 'Les informations du club ont été modifiées avec succès.', 'success');
+  };
+
+  const resetClubInfo = () => {
+    setClubInfo(CLUB_INFO as ClubInfo);
+    try {
+      localStorage.removeItem('diallore_club_info');
+    } catch (e) {
+      console.error(e);
+    }
+    void runCloudWrite(() => deleteClubConfigFromCloud());
+    showToast('Réinitialisation', 'Les informations du club ont été réinitialisées aux valeurs par défaut.', 'info');
+  };
+
+  const savePlayers = (newPlayers: Player[]) => {
+    setPlayers(newPlayers);
+    try {
+      localStorage.setItem('diallore_players_data', JSON.stringify(newPlayers));
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const addPlayer = (player: Player) => {
+    const updated = [...players, player];
+    savePlayers(updated);
+    void runCloudWrite(() => savePlayerToCloud(player));
+    showToast('Joueur ajouté', `${player.name} a été ajouté à l'effectif.`, 'success');
+  };
+
+  const updatePlayer = (id: string, updatedFields: Partial<Player>) => {
+    let targetPlayer: Player | undefined;
+    const updated = players.map(p => {
+      if (p.id === id) {
+        targetPlayer = { ...p, ...updatedFields };
+        return targetPlayer;
+      }
+      return p;
+    });
+    savePlayers(updated);
+    if (targetPlayer) {
+      const toSave = targetPlayer;
+      void runCloudWrite(() => savePlayerToCloud(toSave));
+    }
+    showToast('Joueur mis à jour', 'Le profil du joueur a été enregistré.', 'success');
+  };
+
+  const deletePlayer = (id: string) => {
+    const playerToDelete = players.find(p => p.id === id);
+    const updated = players.filter(p => p.id !== id);
+    savePlayers(updated);
+    void runCloudWrite(() => deletePlayerFromCloud(id, DEFAULT_PLAYER_IDS.has(id)));
+    showToast('Joueur supprimé', `${playerToDelete?.name || 'Le joueur'} a été retiré de l'effectif.`, 'info');
+  };
+
+  const clearAllPlayers = () => {
+    const current = [...players];
+    savePlayers([]);
+    void runCloudWrite(async () => {
+      await Promise.all(
+        current.map(p => deletePlayerFromCloud(p.id, DEFAULT_PLAYER_IDS.has(p.id)))
+      );
+    });
+    showToast('Effectif effacé', 'Tous les profils des joueurs ont été effacés.', 'info');
+  };
+
+  const restoreTemplatePlayers = () => {
+    savePlayers(INITIAL_ROSTER_TEMPLATES);
+    void runCloudWrite(async () => {
+      await Promise.all(INITIAL_ROSTER_TEMPLATES.map(p => savePlayerToCloud(p)));
+    });
+    showToast('Modèles restaurés', 'Les profils de modèle de l’effectif ont été restaurés.', 'success');
+  };
+
+  const saveMatches = (newMatches: Match[]) => {
+    setMatches(newMatches);
+    try {
+      localStorage.setItem('diallore_matches_data', JSON.stringify(newMatches));
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const updateMatch = (id: string, updatedFields: Partial<Match>) => {
+    let targetMatch: Match | undefined;
+    const updated = matches.map(m => {
+      if (m.id === id) {
+        targetMatch = { ...m, ...updatedFields };
+        return targetMatch;
+      }
+      return m;
+    });
+    saveMatches(updated);
+    if (targetMatch) {
+      const toSave = targetMatch;
+      void runCloudWrite(() => saveMatchToCloud(toSave));
+    }
+    showToast('Match mis à jour', 'Les informations du match ont été enregistrées.', 'success');
+  };
+
+  const addMatch = (match: Match) => {
+    const updated = [match, ...matches];
+    saveMatches(updated);
+    void runCloudWrite(() => saveMatchToCloud(match));
+    showToast('Match programmé', 'La nouvelle rencontre a été ajoutée.', 'success');
+  };
+
+  const deleteMatch = (id: string) => {
+    const updated = matches.filter(m => m.id !== id);
+    saveMatches(updated);
+    void runCloudWrite(() => deleteMatchFromCloud(id, DEFAULT_MATCH_IDS.has(id)));
+    showToast('Match supprimé', 'La rencontre a été retirée.', 'info');
+  };
 
   const doesProfileMatchClubMember = (profile: MemberProfile, clubMem: ClubMember) => {
     if (!profile.fullName && !profile.id && !profile.email && !profile.membershipNumber) return false;
@@ -997,13 +1342,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addMember = (newMem: ClubMember) => {
     const updated = [newMem, ...members];
     saveMembers(updated);
+    void runCloudWrite(() => saveMemberToCloud(newMem));
     showToast('Membre ajouté', `${newMem.fullName} a été inscrit avec succès.`, 'success');
   };
 
   const updateMember = (id: string, updatedFields: Partial<ClubMember>) => {
     const targetBefore = members.find(m => m.id === id);
-    const updated = members.map(m => (m.id === id ? { ...m, ...updatedFields } : m));
+    let targetMember: ClubMember | undefined;
+    const updated = members.map(m => {
+      if (m.id === id) {
+        targetMember = { ...m, ...updatedFields };
+        return targetMember;
+      }
+      return m;
+    });
     saveMembers(updated);
+    if (targetMember) {
+      const toSave = targetMember;
+      void runCloudWrite(() => saveMemberToCloud(toSave));
+    }
     if (targetBefore && doesProfileMatchClubMember(member, targetBefore)) {
       setMember(prev => ({
         ...prev,
@@ -1022,6 +1379,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const memberToDelete = members.find(m => m.id === id);
     const updated = members.filter(m => m.id !== id);
     saveMembers(updated);
+    void runCloudWrite(() => deleteMemberFromCloud(id, DEFAULT_MEMBER_IDS.has(id)));
     if (memberToDelete && doesProfileMatchClubMember(member, memberToDelete)) {
       setMember(prev => ({
         ...prev,
@@ -1041,6 +1399,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!newMems || newMems.length === 0) return;
     const updated = [...newMems, ...members];
     saveMembers(updated);
+    void runCloudWrite(async () => {
+      let skipped = false;
+      for (const m of newMems) {
+        const res = await saveMemberToCloud(m);
+        if (res.skippedDataUrl) skipped = true;
+      }
+      return { skippedDataUrl: skipped };
+    });
     showToast('Membres inscrits', `${newMems.length} membres ont été inscrits avec succès.`, 'success');
   };
 
@@ -1049,6 +1415,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const deletedMembers = members.filter(m => ids.includes(m.id));
     const updated = members.filter(m => !ids.includes(m.id));
     saveMembers(updated);
+    void runCloudWrite(async () => {
+      await Promise.all(
+        ids.map(id => deleteMemberFromCloud(id, DEFAULT_MEMBER_IDS.has(id)))
+      );
+    });
     if (deletedMembers.some(m => doesProfileMatchClubMember(member, m))) {
       setMember(prev => ({
         ...prev,
@@ -1064,20 +1435,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('Membres supprimés', `${ids.length} membre${ids.length > 1 ? 's ont été retirés' : ' a été retiré'} de la liste.`, 'info');
   };
 
-  // Staff & Management Persistence
-  const [staff, setStaff] = useState<StaffMember[]>(() => {
-    try {
-      const saved = localStorage.getItem('diallore_club_staff');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch (e) {
-      console.error(e);
-    }
-    return STAFF_DATA;
-  });
-
   const saveStaff = (newStaff: StaffMember[]) => {
     setStaff(newStaff);
     try {
@@ -1090,34 +1447,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addStaffMember = (newStaffMember: StaffMember) => {
     const updated = [...staff, newStaffMember];
     saveStaff(updated);
+    void runCloudWrite(() => saveStaffToCloud(newStaffMember));
     showToast('Staff ajouté', `${newStaffMember.name} ajouté à la direction / encadrement.`, 'success');
   };
 
   const updateStaffMember = (id: string, updatedFields: Partial<StaffMember>) => {
-    const updated = staff.map(s => (s.id === id ? { ...s, ...updatedFields } : s));
+    let targetStaff: StaffMember | undefined;
+    const updated = staff.map(s => {
+      if (s.id === id) {
+        targetStaff = { ...s, ...updatedFields };
+        return targetStaff;
+      }
+      return s;
+    });
     saveStaff(updated);
+    if (targetStaff) {
+      const toSave = targetStaff;
+      void runCloudWrite(() => saveStaffToCloud(toSave));
+    }
     showToast('Staff mis à jour', 'Informations enregistrées.', 'success');
   };
 
   const deleteStaffMember = (id: string) => {
     const updated = staff.filter(s => s.id !== id);
     saveStaff(updated);
+    void runCloudWrite(() => deleteStaffFromCloud(id, DEFAULT_STAFF_IDS.has(id)));
     showToast('Membre du staff retiré', 'Suppression effectuée.', 'info');
   };
-
-  // Photo Gallery Persistence
-  const [gallery, setGallery] = useState<GalleryPhoto[]>(() => {
-    try {
-      const saved = localStorage.getItem('diallore_gallery_photos');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch (e) {
-      console.error(e);
-    }
-    return GALLERY_DATA;
-  });
 
   const saveGallery = (newGallery: GalleryPhoto[]) => {
     setGallery(newGallery);
@@ -1131,6 +1487,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addGalleryPhoto = (photo: GalleryPhoto) => {
     const updated = [photo, ...gallery];
     saveGallery(updated);
+    void runCloudWrite(() => saveGalleryItemToCloud(photo));
     const isVideo = photo.mediaType === 'video';
     showToast(
       isVideo ? 'Vidéo publiée' : 'Photo ajoutée',
@@ -1142,8 +1499,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateGalleryPhoto = (id: string, updatedFields: Partial<GalleryPhoto>) => {
-    const updated = gallery.map(item => (item.id === id ? { ...item, ...updatedFields } : item));
+    let targetPhoto: GalleryPhoto | undefined;
+    const updated = gallery.map(item => {
+      if (item.id === id) {
+        targetPhoto = { ...item, ...updatedFields };
+        return targetPhoto;
+      }
+      return item;
+    });
     saveGallery(updated);
+    if (targetPhoto) {
+      const toSave = targetPhoto;
+      void runCloudWrite(() => saveGalleryItemToCloud(toSave));
+    }
     const item = gallery.find(g => g.id === id);
     const isVideo = item?.mediaType === 'video' || updatedFields.mediaType === 'video';
     showToast(
@@ -1157,6 +1525,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const photoToDelete = gallery.find(g => g.id === id);
     const updated = gallery.filter(g => g.id !== id);
     saveGallery(updated);
+    void runCloudWrite(() => deleteGalleryItemFromCloud(id, DEFAULT_GALLERY_IDS.has(id)));
     const isVideo = photoToDelete?.mediaType === 'video';
     showToast(
       isVideo ? 'Vidéo supprimée' : 'Photo supprimée',
@@ -1169,6 +1538,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!newPhotos || newPhotos.length === 0) return;
     const updated = [...newPhotos, ...gallery];
     saveGallery(updated);
+    void runCloudWrite(async () => {
+      let skipped = false;
+      for (const photo of newPhotos) {
+        const res = await saveGalleryItemToCloud(photo);
+        if (res.skippedDataUrl) skipped = true;
+      }
+      return { skippedDataUrl: skipped };
+    });
     showToast('Médias publiés', `${newPhotos.length} éléments ont été ajoutés à la galerie.`, 'success');
   };
 
@@ -1176,24 +1553,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!ids || ids.length === 0) return;
     const updated = gallery.filter(g => !ids.includes(g.id));
     saveGallery(updated);
+    void runCloudWrite(async () => {
+      await Promise.all(
+        ids.map(id => deleteGalleryItemFromCloud(id, DEFAULT_GALLERY_IDS.has(id)))
+      );
+    });
     showToast('Suppression terminée', `${ids.length} élément${ids.length > 1 ? 's ont été retirés' : ' a été retiré'} de la galerie.`, 'info');
   };
-
-  // Player CVs (Curriculum Vitae Sportif Officiel)
-  // L'application crée automatiquement un CV pour chaque joueur.
-  // Seul l'administrateur a le droit de créer un CV personnalisé ou de modifier un CV existant.
-  const [playerCvs, setPlayerCvs] = useState<Record<string, PlayerCV>>(() => {
-    try {
-      const saved = localStorage.getItem('diallore_player_cvs');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (typeof parsed === 'object' && parsed !== null) return parsed;
-      }
-    } catch (e) {
-      console.error(e);
-    }
-    return {};
-  });
 
   const savePlayerCvsToStorage = (updated: Record<string, PlayerCV>) => {
     setPlayerCvs(updated);
@@ -1215,16 +1581,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const savePlayerCV = (playerId: string, cv: PlayerCV) => {
+    const nextCv: PlayerCV = {
+      ...cv,
+      playerId,
+      isCustomized: true,
+      lastModifiedAt: new Date().toISOString(),
+      lastModifiedBy: firebaseUser?.email || 'Administrateur ASC Dialloré',
+    };
     const updated = {
       ...playerCvs,
-      [playerId]: {
-        ...cv,
-        isCustomized: true,
-        lastModifiedAt: new Date().toISOString(),
-        lastModifiedBy: 'Administrateur ASC Dialloré',
-      },
+      [playerId]: nextCv,
     };
     savePlayerCvsToStorage(updated);
+    void runCloudWrite(() => savePlayerCVToCloud(nextCv));
     showToast('CV Sportif Enregistré', `Le CV officiel a été mis à jour par l'administrateur.`, 'success');
   };
 
@@ -1239,22 +1608,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       [playerId]: autoCV,
     };
     savePlayerCvsToStorage(updated);
+    void runCloudWrite(() => deletePlayerCVFromCloud(playerId));
     showToast('CV Réinitialisé', 'Le CV a été régénéré automatiquement.', 'info');
   };
-
-  // Standings / Classement du Championnat
-  const [standings, setStandings] = useState<StandingsRow[]>(() => {
-    try {
-      const saved = localStorage.getItem('diallore_standings');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch (e) {
-      console.error(e);
-    }
-    return INITIAL_STANDINGS_DATA;
-  });
 
   const saveStandingsToStorage = (updated: StandingsRow[]) => {
     setStandings(updated);
@@ -1277,10 +1633,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     const updated = [...standings, newRow];
     saveStandingsToStorage(updated);
+    void runCloudWrite(() => saveStandingsRowToCloud(newRow));
     showToast('Équipe ajoutée', `${row.teamName} a été intégrée au classement officiel.`, 'success');
   };
 
   const updateStandingsRow = (id: string, updatedFields: Partial<StandingsRow>) => {
+    let targetRow: StandingsRow | undefined;
     const updated = standings.map(row => {
       if (row.id !== id) return row;
       const merged = { ...row, ...updatedFields };
@@ -1290,9 +1648,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (updatedFields.won !== undefined || updatedFields.drawn !== undefined) {
         merged.points = merged.won * 3 + merged.drawn;
       }
+      targetRow = merged;
       return merged;
     });
     saveStandingsToStorage(updated);
+    if (targetRow) {
+      const toSave = targetRow;
+      void runCloudWrite(() => saveStandingsRowToCloud(toSave));
+    }
     showToast('Classement mis à jour', 'Les statistiques ont été enregistrées avec succès.', 'success');
   };
 
@@ -1302,6 +1665,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       .filter(s => s.id !== id)
       .map((row, index) => ({ ...row, position: index + 1 }));
     saveStandingsToStorage(updated);
+    void runCloudWrite(async () => {
+      await deleteStandingsRowFromCloud(id, DEFAULT_STANDINGS_IDS.has(id));
+      await saveStandingsOrderToCloud(updated);
+    });
     showToast('Équipe retirée', `${target?.teamName || "L'équipe"} a été retirée du classement.`, 'info');
   };
 
@@ -1316,45 +1683,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       position: index + 1,
     }));
     saveStandingsToStorage(sorted);
+    void runCloudWrite(() => saveStandingsOrderToCloud(sorted));
     showToast('Classement trié', 'Le tableau a été recalculé et trié selon les critères officiels.', 'success');
   };
 
   const resetStandings = () => {
+    const extras = standings.filter(s => !DEFAULT_STANDINGS_IDS.has(s.id));
     saveStandingsToStorage(INITIAL_STANDINGS_DATA);
+    void runCloudWrite(async () => {
+      await Promise.all(extras.map(s => deleteStandingsRowFromCloud(s.id, false)));
+      await saveStandingsOrderToCloud(INITIAL_STANDINGS_DATA);
+    });
     showToast('Classement réinitialisé', 'Le tableau a été restauré aux valeurs officielles de l’ONGAM.', 'info');
-  };
-
-  // Tactical Formations / Schémas tactiques de l'équipe
-  const [tacticalFormations, setTacticalFormations] = useState<TacticalFormation[]>(() => {
-    try {
-      const saved = localStorage.getItem('diallore_tactical_formations');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch (e) {
-      console.error(e);
-    }
-    return INITIAL_TACTICAL_FORMATIONS;
-  });
-
-  const [activeFormationId, setActiveFormationIdState] = useState<string>(() => {
-    try {
-      const saved = localStorage.getItem('diallore_active_formation_id');
-      if (saved) return saved;
-    } catch (e) {
-      console.error(e);
-    }
-    return 'tac-433-elite';
-  });
-
-  const setActiveFormationId = (id: string) => {
-    setActiveFormationIdState(id);
-    try {
-      localStorage.setItem('diallore_active_formation_id', id);
-    } catch (e) {
-      console.error(e);
-    }
   };
 
   const saveTacticalFormationsToStorage = (updated: TacticalFormation[]) => {
@@ -1369,12 +1709,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addTacticalFormation = (formation: TacticalFormation) => {
     const updated = [formation, ...tacticalFormations];
     saveTacticalFormationsToStorage(updated);
+    void runCloudWrite(() => saveTacticalFormationToCloud(formation));
     showToast('Schéma tactique créé', `La formation « ${formation.name} » a été enregistrée.`, 'success');
   };
 
   const updateTacticalFormation = (id: string, updatedFields: Partial<TacticalFormation>) => {
-    const updated = tacticalFormations.map(f => (f.id === id ? { ...f, ...updatedFields, updatedAt: new Date().toLocaleDateString('fr-FR') } : f));
+    let targetFormation: TacticalFormation | undefined;
+    const updated = tacticalFormations.map(f => {
+      if (f.id === id) {
+        targetFormation = { ...f, ...updatedFields, updatedAt: new Date().toLocaleDateString('fr-FR') };
+        return targetFormation;
+      }
+      return f;
+    });
     saveTacticalFormationsToStorage(updated);
+    if (targetFormation) {
+      const toSave = targetFormation;
+      void runCloudWrite(() => saveTacticalFormationToCloud(toSave));
+    }
     showToast('Schéma tactique mis à jour', 'Le dispositif et le placement des joueurs ont été enregistrés.', 'success');
   };
 
@@ -1386,6 +1738,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     const updated = tacticalFormations.filter(f => f.id !== id);
     saveTacticalFormationsToStorage(updated);
+    void runCloudWrite(() => deleteTacticalFormationFromCloud(id, DEFAULT_TACTIC_IDS.has(id)));
     if (activeFormationId === id) {
       setActiveFormationId(updated[0].id);
     }
@@ -1399,13 +1752,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }));
     saveTacticalFormationsToStorage(updated);
     setActiveFormationId(id);
+    void runCloudWrite(() => saveAllTacticalFormationsToCloud(updated));
     const target = tacticalFormations.find(f => f.id === id);
     showToast('Formation titulaire active', `« ${target?.name} » est désormais le schéma officiel de Coach Gagne.`, 'success');
   };
 
   const resetTacticalFormations = () => {
+    const extras = tacticalFormations.filter(f => !DEFAULT_TACTIC_IDS.has(f.id));
     saveTacticalFormationsToStorage(INITIAL_TACTICAL_FORMATIONS);
     setActiveFormationId('tac-433-elite');
+    void runCloudWrite(async () => {
+      await Promise.all(extras.map(f => deleteTacticalFormationFromCloud(f.id, false)));
+      await saveAllTacticalFormationsToCloud(INITIAL_TACTICAL_FORMATIONS);
+    });
     showToast('Formations réinitialisées', 'Les schémas officiels de Coach Gagne ont été restaurés.', 'info');
   };
 
@@ -1465,12 +1824,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         showToast,
         removeToast,
         isAdminLoggedIn,
-        adminAuthStatus,
-        refreshAdminAuthStatus,
-        loginAdmin,
-        claimAdminPassword,
+        authReady,
+        isAdminChecking,
+        firebaseUser,
+        adminAuthError,
+        loginAdminWithGoogle,
         logoutAdmin,
-        changeAdminPassword,
         isAdminLoginModalOpen,
         setIsAdminLoginModalOpen,
         clubInfo,

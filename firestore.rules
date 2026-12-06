@@ -1,0 +1,636 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Pillar 4.1: Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // GLOBAL HARDENED PRIMITIVES
+    // =========================================================================
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'seydinaousmanekebe@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOptString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptNumber(data, field) {
+      return !(field in data) || (data[field] is number);
+    }
+
+    function isOptBool(data, field) {
+      return !(field in data) || (data[field] is bool);
+    }
+
+    function isOptMap(data, field) {
+      return !(field in data) || (data[field] is map);
+    }
+
+    function isOptStringList(data, field, maxLen) {
+      return !(field in data) || (
+        data[field] is list &&
+        data[field].size() <= maxLen &&
+        (data[field].size() == 0 || data[field][0] is string)
+      );
+    }
+
+    function isOptMapList(data, field, maxLen) {
+      return !(field in data) || (
+        data[field] is list &&
+        data[field].size() <= maxLen &&
+        (data[field].size() == 0 || data[field][0] is map)
+      );
+    }
+
+    // =========================================================================
+    // ENTITY VALIDATION BLUEPRINTS
+    // =========================================================================
+    function isValidClubConfig(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'shortName', 'initials', 'city', 'president', 'coach', 'isPublic', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'academyName', 'formerName', 'shortName', 'initials', 'logoUrl',
+          'slogan', 'founded', 'history', 'city', 'department', 'region', 'country',
+          'stadium', 'capacity', 'president', 'presidentTitle', 'presidentPhotoUrl',
+          'presidentWord', 'director', 'currentStatus', 'isHolidayPeriod',
+          'currentTournament', 'tournamentStatus', 'coach', 'coachRole', 'coachBio',
+          'coachPhotoUrl', 'captain', 'topScorer', 'colors', 'bannerBackgroundUrl',
+          'headerBackgroundUrl', 'backgroundUrls', 'trophies', 'nextBigMatchInfo',
+          'lastMatchInfo', 'isPublic', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.shortName is string && data.shortName.size() >= 1 && data.shortName.size() <= 60 &&
+        data.initials is string && data.initials.size() >= 1 && data.initials.size() <= 16 &&
+        data.city is string && data.city.size() >= 1 && data.city.size() <= 100 &&
+        data.president is string && data.president.size() >= 1 && data.president.size() <= 120 &&
+        data.coach is string && data.coach.size() >= 1 && data.coach.size() <= 120 &&
+        data.isPublic is bool && data.isPublic == true &&
+        data.updatedAt == request.time &&
+        isOptString(data, 'academyName', 160) &&
+        isOptString(data, 'formerName', 120) &&
+        isOptString(data, 'logoUrl', 2048) &&
+        isOptString(data, 'slogan', 240) &&
+        isOptNumber(data, 'founded') &&
+        isOptString(data, 'history', 4000) &&
+        isOptString(data, 'department', 100) &&
+        isOptString(data, 'region', 100) &&
+        isOptString(data, 'country', 100) &&
+        isOptString(data, 'stadium', 160) &&
+        isOptString(data, 'capacity', 64) &&
+        isOptString(data, 'presidentTitle', 60) &&
+        isOptString(data, 'presidentPhotoUrl', 2048) &&
+        isOptString(data, 'presidentWord', 2000) &&
+        isOptString(data, 'director', 120) &&
+        isOptString(data, 'currentStatus', 160) &&
+        isOptBool(data, 'isHolidayPeriod') &&
+        isOptString(data, 'currentTournament', 160) &&
+        isOptString(data, 'tournamentStatus', 160) &&
+        isOptString(data, 'coachRole', 120) &&
+        isOptString(data, 'coachBio', 1500) &&
+        isOptString(data, 'coachPhotoUrl', 2048) &&
+        isOptString(data, 'captain', 120) &&
+        isOptString(data, 'topScorer', 120) &&
+        isOptStringList(data, 'colors', 10) &&
+        isOptString(data, 'bannerBackgroundUrl', 2048) &&
+        isOptString(data, 'headerBackgroundUrl', 2048) &&
+        isOptMap(data, 'backgroundUrls') &&
+        isOptMapList(data, 'trophies', 30) &&
+        isOptMap(data, 'nextBigMatchInfo') &&
+        isOptMap(data, 'lastMatchInfo');
+    }
+
+    function isValidPlayer(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'firstName', 'lastName', 'number', 'position', 'positionDetail',
+          'nationality', 'countryCode', 'age', 'photoUrl', 'isPublic', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'firstName', 'lastName', 'fullName', 'number', 'position',
+          'positionDetail', 'nationality', 'countryCode', 'flag', 'age', 'birthDate',
+          'height', 'weight', 'preferredFoot', 'marketValue', 'contractUntil',
+          'joinedYear', 'photoUrl', 'appearances', 'minutesPlayed', 'goals', 'assists',
+          'cleanSheets', 'passAccuracy', 'tacklesPerGame', 'yellowCards', 'redCards',
+          'attributes', 'bio', 'previousClubs', 'honors', 'trophies', 'isCaptain',
+          'isTopScorer', 'status', 'stats', 'isPublic', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.firstName is string && data.firstName.size() <= 80 &&
+        data.lastName is string && data.lastName.size() <= 80 &&
+        data.number is number && data.number >= 0 && data.number <= 999 &&
+        data.position is string && data.position.size() >= 1 && data.position.size() <= 40 &&
+        data.positionDetail is string && data.positionDetail.size() <= 80 &&
+        data.nationality is string && data.nationality.size() <= 80 &&
+        data.countryCode is string && data.countryCode.size() <= 12 &&
+        data.age is number && data.age >= 5 && data.age <= 99 &&
+        data.photoUrl is string && data.photoUrl.size() <= 2048 &&
+        data.isPublic is bool && data.isPublic == true &&
+        data.updatedAt == request.time &&
+        isOptString(data, 'fullName', 160) &&
+        isOptString(data, 'flag', 16) &&
+        isOptString(data, 'birthDate', 40) &&
+        isOptString(data, 'height', 32) &&
+        isOptString(data, 'weight', 32) &&
+        isOptString(data, 'preferredFoot', 32) &&
+        isOptString(data, 'marketValue', 48) &&
+        isOptString(data, 'contractUntil', 32) &&
+        isOptNumber(data, 'joinedYear') &&
+        isOptNumber(data, 'appearances') &&
+        isOptNumber(data, 'minutesPlayed') &&
+        isOptNumber(data, 'goals') &&
+        isOptNumber(data, 'assists') &&
+        isOptNumber(data, 'cleanSheets') &&
+        isOptNumber(data, 'passAccuracy') &&
+        isOptNumber(data, 'tacklesPerGame') &&
+        isOptNumber(data, 'yellowCards') &&
+        isOptNumber(data, 'redCards') &&
+        isOptMap(data, 'attributes') &&
+        isOptString(data, 'bio', 2000) &&
+        isOptStringList(data, 'previousClubs', 20) &&
+        isOptStringList(data, 'honors', 20) &&
+        isOptStringList(data, 'trophies', 20) &&
+        isOptBool(data, 'isCaptain') &&
+        isOptBool(data, 'isTopScorer') &&
+        isOptString(data, 'status', 64) &&
+        isOptMap(data, 'stats');
+    }
+
+    function isValidMatch(data) {
+      return data.keys().hasAll([
+          'id', 'competition', 'round', 'date', 'time', 'timestamp', 'isHome',
+          'opponent', 'opponentShort', 'opponentLogo', 'venue', 'status',
+          'homeTeamName', 'awayTeamName', 'isPublic', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'competition', 'competitionBadge', 'round', 'date', 'time', 'timestamp',
+          'isHome', 'opponent', 'opponentShort', 'opponentLogo', 'venue', 'status',
+          'liveMinute', 'homeScore', 'awayScore', 'homeTeamName', 'awayTeamName',
+          'attendance', 'referee', 'ticketPriceFrom', 'ticketsAvailable', 'isForfeit',
+          'forfeitWinner', 'forfeitReason', 'forfeitNote', 'stats', 'events',
+          'lineupHome', 'lineupAway', 'formationHome', 'formationAway', 'isPublic', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.competition is string && data.competition.size() >= 1 && data.competition.size() <= 140 &&
+        data.round is string && data.round.size() <= 80 &&
+        data.date is string && data.date.size() >= 1 && data.date.size() <= 64 &&
+        data.time is string && data.time.size() >= 1 && data.time.size() <= 32 &&
+        data.timestamp is number &&
+        data.isHome is bool &&
+        data.opponent is string && data.opponent.size() >= 1 && data.opponent.size() <= 120 &&
+        data.opponentShort is string && data.opponentShort.size() <= 48 &&
+        data.opponentLogo is string && data.opponentLogo.size() <= 2048 &&
+        data.venue is string && data.venue.size() >= 1 && data.venue.size() <= 160 &&
+        data.status in ['upcoming', 'live', 'finished'] &&
+        data.homeTeamName is string && data.homeTeamName.size() >= 1 && data.homeTeamName.size() <= 120 &&
+        data.awayTeamName is string && data.awayTeamName.size() >= 1 && data.awayTeamName.size() <= 120 &&
+        data.isPublic is bool && data.isPublic == true &&
+        data.updatedAt == request.time &&
+        isOptString(data, 'competitionBadge', 64) &&
+        isOptNumber(data, 'liveMinute') &&
+        isOptNumber(data, 'homeScore') &&
+        isOptNumber(data, 'awayScore') &&
+        isOptString(data, 'attendance', 64) &&
+        isOptString(data, 'referee', 120) &&
+        isOptNumber(data, 'ticketPriceFrom') &&
+        isOptBool(data, 'ticketsAvailable') &&
+        isOptBool(data, 'isForfeit') &&
+        (!('forfeitWinner' in data) || data.forfeitWinner in ['home', 'away']) &&
+        isOptString(data, 'forfeitReason', 500) &&
+        isOptString(data, 'forfeitNote', 500) &&
+        isOptMap(data, 'stats') &&
+        isOptMapList(data, 'events', 60) &&
+        isOptMapList(data, 'lineupHome', 25) &&
+        isOptMapList(data, 'lineupAway', 25) &&
+        isOptString(data, 'formationHome', 32) &&
+        isOptString(data, 'formationAway', 32);
+    }
+
+    function isValidMemberPublic(data) {
+      return data.keys().hasAll([
+          'id', 'fullName', 'membershipNumber', 'tier', 'joinedDate', 'city',
+          'avatarUrl', 'status', 'isPublic', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'fullName', 'membershipNumber', 'tier', 'joinedDate', 'city',
+          'avatarUrl', 'status', 'isPublic', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
+        data.membershipNumber is string && data.membershipNumber.size() >= 1 && data.membershipNumber.size() <= 48 &&
+        data.tier in ['Supporter', 'Adh\u00e9rent', 'Gold VIP', 'Membre d\u2019Honneur', "Membre d'Honneur", 'Socio'] &&
+        data.joinedDate is string && data.joinedDate.size() >= 1 && data.joinedDate.size() <= 48 &&
+        data.city is string && data.city.size() >= 1 && data.city.size() <= 100 &&
+        data.avatarUrl is string && data.avatarUrl.size() <= 2048 &&
+        data.status in ['Actif', 'En attente', 'Suspendu'] &&
+        data.isPublic is bool && data.isPublic == true &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidMemberPrivateContact(data, memberId) {
+      return data.keys().hasAll(['memberId', 'updatedAt']) &&
+        data.keys().hasOnly(['memberId', 'email', 'phone', 'notes', 'updatedAt']) &&
+        isValidId(data.memberId) &&
+        data.memberId == memberId &&
+        data.updatedAt == request.time &&
+        isOptString(data, 'email', 160) &&
+        isOptString(data, 'phone', 48) &&
+        isOptString(data, 'notes', 1000);
+    }
+
+    function isValidStaffPublic(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'title', 'role', 'category', 'photoUrl', 'order', 'isPublic', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'title', 'role', 'category', 'photoUrl', 'bio', 'order',
+          'diploma', 'nationality', 'flag', 'status', 'joinedDate', 'isPublic', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.role is string && data.role.size() >= 1 && data.role.size() <= 140 &&
+        data.category in ['president', 'technical', 'medical', 'administration'] &&
+        data.photoUrl is string && data.photoUrl.size() <= 2048 &&
+        data.order is number && data.order >= 0 && data.order <= 999 &&
+        data.isPublic is bool && data.isPublic == true &&
+        data.updatedAt == request.time &&
+        isOptString(data, 'bio', 1500) &&
+        isOptString(data, 'diploma', 160) &&
+        isOptString(data, 'nationality', 80) &&
+        isOptString(data, 'flag', 16) &&
+        (!('status' in data) || data.status in ['Actif', 'En mission', 'Honoraire']) &&
+        isOptString(data, 'joinedDate', 48);
+    }
+
+    function isValidStaffPrivateContact(data, staffId) {
+      return data.keys().hasAll(['staffId', 'updatedAt']) &&
+        data.keys().hasOnly(['staffId', 'phone', 'email', 'updatedAt']) &&
+        isValidId(data.staffId) &&
+        data.staffId == staffId &&
+        data.updatedAt == request.time &&
+        isOptString(data, 'phone', 48) &&
+        isOptString(data, 'email', 160);
+    }
+
+    function isValidGalleryItem(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'category', 'imageUrl', 'date', 'isPublic', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'category', 'imageUrl', 'date', 'description',
+          'photographer', 'mediaType', 'videoUrl', 'duration', 'isPublic', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.category in ['joueurs', 'staff', 'equipe', 'matchs', 'evenements'] &&
+        data.imageUrl is string && data.imageUrl.size() >= 1 && data.imageUrl.size() <= 2048 &&
+        data.date is string && data.date.size() >= 1 && data.date.size() <= 64 &&
+        data.isPublic is bool && data.isPublic == true &&
+        data.updatedAt == request.time &&
+        isOptString(data, 'description', 1000) &&
+        isOptString(data, 'photographer', 120) &&
+        (!('mediaType' in data) || data.mediaType in ['photo', 'video']) &&
+        isOptString(data, 'videoUrl', 2048) &&
+        isOptString(data, 'duration', 24);
+    }
+
+    function isValidStandingsRow(data) {
+      return data.keys().hasAll([
+          'id', 'position', 'teamName', 'played', 'won', 'drawn', 'lost',
+          'goalsFor', 'goalsAgainst', 'goalDifference', 'points', 'competition',
+          'isPublic', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'position', 'teamName', 'logoUrl', 'played', 'won', 'drawn', 'lost',
+          'goalsFor', 'goalsAgainst', 'goalDifference', 'points', 'competition',
+          'isOurClub', 'form', 'notes', 'isPublic', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.position is number && data.position >= 1 && data.position <= 100 &&
+        data.teamName is string && data.teamName.size() >= 1 && data.teamName.size() <= 120 &&
+        data.played is number && data.played >= 0 && data.played <= 200 &&
+        data.won is number && data.won >= 0 && data.won <= 200 &&
+        data.drawn is number && data.drawn >= 0 && data.drawn <= 200 &&
+        data.lost is number && data.lost >= 0 && data.lost <= 200 &&
+        data.goalsFor is number && data.goalsFor >= 0 && data.goalsFor <= 1000 &&
+        data.goalsAgainst is number && data.goalsAgainst >= 0 && data.goalsAgainst <= 1000 &&
+        data.goalDifference is number &&
+        data.points is number && data.points >= 0 && data.points <= 600 &&
+        data.competition is string && data.competition.size() >= 1 && data.competition.size() <= 160 &&
+        data.isPublic is bool && data.isPublic == true &&
+        data.updatedAt == request.time &&
+        isOptString(data, 'logoUrl', 2048) &&
+        isOptBool(data, 'isOurClub') &&
+        isOptStringList(data, 'form', 10) &&
+        isOptString(data, 'notes', 240);
+    }
+
+    function isValidTacticalFormation(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'system', 'style', 'description', 'keyPrinciples', 'starters',
+          'isPublic', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'system', 'style', 'description', 'isDefault', 'coachNotes',
+          'keyPrinciples', 'starters', 'isPublic', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.system is string && data.system.size() >= 1 && data.system.size() <= 24 &&
+        data.style in ['offensif', 'equilibre', 'defensif', 'possession', 'contre-attaque'] &&
+        data.description is string && data.description.size() <= 1200 &&
+        isOptStringList(data, 'keyPrinciples', 15) &&
+        isOptMapList(data, 'starters', 15) &&
+        data.isPublic is bool && data.isPublic == true &&
+        data.updatedAt == request.time &&
+        isOptBool(data, 'isDefault') &&
+        isOptString(data, 'coachNotes', 1000);
+    }
+
+    function isValidPlayerCV(data) {
+      return data.keys().hasAll([
+          'playerId', 'generatedAt', 'isCustomized', 'title', 'summary', 'dominantFoot',
+          'isPublic', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'playerId', 'generatedAt', 'lastModifiedAt', 'lastModifiedBy', 'isCustomized',
+          'title', 'summary', 'dominantFoot', 'secondaryPositions', 'careerHistory',
+          'strengths', 'areasOfImprovement', 'physicalMetrics', 'coachEvaluation',
+          'educationAndLanguages', 'keyDistinctions', 'contactReferent', 'isPublic', 'updatedAt'
+        ]) &&
+        isValidId(data.playerId) &&
+        data.generatedAt is string && data.generatedAt.size() <= 64 &&
+        data.isCustomized is bool &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.summary is string && data.summary.size() <= 2000 &&
+        data.dominantFoot is string && data.dominantFoot.size() <= 32 &&
+        data.isPublic is bool && data.isPublic == true &&
+        data.updatedAt == request.time &&
+        isOptString(data, 'lastModifiedAt', 64) &&
+        isOptString(data, 'lastModifiedBy', 120) &&
+        isOptStringList(data, 'secondaryPositions', 10) &&
+        isOptMapList(data, 'careerHistory', 20) &&
+        isOptStringList(data, 'strengths', 15) &&
+        isOptStringList(data, 'areasOfImprovement', 15) &&
+        isOptMap(data, 'physicalMetrics') &&
+        isOptMap(data, 'coachEvaluation') &&
+        isOptMap(data, 'educationAndLanguages') &&
+        isOptStringList(data, 'keyDistinctions', 15) &&
+        isOptMap(data, 'contactReferent');
+    }
+
+    function isValidDeletedDefault(data) {
+      return data.keys().hasAll(['id', 'collectionName', 'isPublic', 'deletedAt']) &&
+        data.keys().hasOnly(['id', 'collectionName', 'isPublic', 'deletedAt']) &&
+        isValidId(data.id) &&
+        data.collectionName in ['players', 'matches', 'members', 'staff', 'gallery', 'standings', 'tactical_formations'] &&
+        data.isPublic is bool && data.isPublic == true &&
+        data.deletedAt == request.time;
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'addedBy', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.createdAt == request.time &&
+        isOptString(data, 'addedBy', 128);
+    }
+
+    // =========================================================================
+    // FIRESTORE COLLECTION RULES
+    // =========================================================================
+
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+      allow list, create, update, delete: if false;
+    }
+
+    match /club_config/{configId} {
+      allow get: if isValidId(configId) && configId == 'main' && (resource == null || existing().isPublic == true);
+      allow list: if existing().isPublic == true;
+      allow create: if isAdmin() && isValidId(configId) && configId == 'main' &&
+        isValidClubConfig(incoming()) && incoming().id == configId;
+      allow update: if isAdmin() && isValidId(configId) && configId == 'main' &&
+        isValidClubConfig(incoming()) && incoming().id == existing().id &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'academyName', 'formerName', 'shortName', 'initials', 'logoUrl',
+          'slogan', 'founded', 'history', 'city', 'department', 'region', 'country',
+          'stadium', 'capacity', 'president', 'presidentTitle', 'presidentPhotoUrl',
+          'presidentWord', 'director', 'currentStatus', 'isHolidayPeriod',
+          'currentTournament', 'tournamentStatus', 'coach', 'coachRole', 'coachBio',
+          'coachPhotoUrl', 'captain', 'topScorer', 'colors', 'bannerBackgroundUrl',
+          'headerBackgroundUrl', 'backgroundUrls', 'trophies', 'nextBigMatchInfo',
+          'lastMatchInfo', 'isPublic', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(configId) && configId == 'main';
+    }
+
+    match /players/{playerId} {
+      allow get: if isValidId(playerId) && (resource == null || existing().isPublic == true);
+      allow list: if existing().isPublic == true;
+      allow create: if isAdmin() && isValidId(playerId) &&
+        isValidPlayer(incoming()) && incoming().id == playerId;
+      allow update: if isAdmin() && isValidId(playerId) &&
+        isValidPlayer(incoming()) && incoming().id == existing().id &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'firstName', 'lastName', 'fullName', 'number', 'position',
+          'positionDetail', 'nationality', 'countryCode', 'flag', 'age', 'birthDate',
+          'height', 'weight', 'preferredFoot', 'marketValue', 'contractUntil',
+          'joinedYear', 'photoUrl', 'appearances', 'minutesPlayed', 'goals', 'assists',
+          'cleanSheets', 'passAccuracy', 'tacklesPerGame', 'yellowCards', 'redCards',
+          'attributes', 'bio', 'previousClubs', 'honors', 'trophies', 'isCaptain',
+          'isTopScorer', 'status', 'stats', 'isPublic', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(playerId);
+    }
+
+    match /matches/{matchId} {
+      allow get: if isValidId(matchId) && (resource == null || existing().isPublic == true);
+      allow list: if existing().isPublic == true;
+      allow create: if isAdmin() && isValidId(matchId) &&
+        isValidMatch(incoming()) && incoming().id == matchId;
+      allow update: if isAdmin() && isValidId(matchId) &&
+        isValidMatch(incoming()) && incoming().id == existing().id &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'competition', 'competitionBadge', 'round', 'date', 'time', 'timestamp',
+          'isHome', 'opponent', 'opponentShort', 'opponentLogo', 'venue', 'status',
+          'liveMinute', 'homeScore', 'awayScore', 'homeTeamName', 'awayTeamName',
+          'attendance', 'referee', 'ticketPriceFrom', 'ticketsAvailable', 'isForfeit',
+          'forfeitWinner', 'forfeitReason', 'forfeitNote', 'stats', 'events',
+          'lineupHome', 'lineupAway', 'formationHome', 'formationAway', 'isPublic', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(matchId);
+    }
+
+    match /members/{memberId} {
+      allow get: if isValidId(memberId) && (resource == null || existing().isPublic == true);
+      allow list: if existing().isPublic == true;
+      allow create: if isAdmin() && isValidId(memberId) &&
+        isValidMemberPublic(incoming()) && incoming().id == memberId;
+      allow update: if isAdmin() && isValidId(memberId) &&
+        isValidMemberPublic(incoming()) && incoming().id == existing().id &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'fullName', 'membershipNumber', 'tier', 'joinedDate', 'city',
+          'avatarUrl', 'status', 'isPublic', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(memberId);
+
+      // Pillar 6: PII Isolation (Admin-only contact details)
+      match /private/{docId} {
+        allow get: if isAdmin() && isValidId(memberId) && docId == 'contact';
+        allow list: if false;
+        allow create: if isAdmin() && isValidId(memberId) && docId == 'contact' &&
+          isValidMemberPrivateContact(incoming(), memberId) &&
+          (exists(/databases/$(database)/documents/members/$(memberId)) ||
+           existsAfter(/databases/$(database)/documents/members/$(memberId)));
+        allow update: if isAdmin() && isValidId(memberId) && docId == 'contact' &&
+          isValidMemberPrivateContact(incoming(), memberId) &&
+          incoming().memberId == existing().memberId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'notes', 'updatedAt']);
+        allow delete: if isAdmin() && isValidId(memberId) && docId == 'contact';
+      }
+    }
+
+    match /staff/{staffId} {
+      allow get: if isValidId(staffId) && (resource == null || existing().isPublic == true);
+      allow list: if existing().isPublic == true;
+      allow create: if isAdmin() && isValidId(staffId) &&
+        isValidStaffPublic(incoming()) && incoming().id == staffId;
+      allow update: if isAdmin() && isValidId(staffId) &&
+        isValidStaffPublic(incoming()) && incoming().id == existing().id &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'title', 'role', 'category', 'photoUrl', 'bio', 'order',
+          'diploma', 'nationality', 'flag', 'status', 'joinedDate', 'isPublic', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(staffId);
+
+      // Pillar 6: PII Isolation (Admin-only staff contact details)
+      match /private/{docId} {
+        allow get: if isAdmin() && isValidId(staffId) && docId == 'contact';
+        allow list: if false;
+        allow create: if isAdmin() && isValidId(staffId) && docId == 'contact' &&
+          isValidStaffPrivateContact(incoming(), staffId) &&
+          (exists(/databases/$(database)/documents/staff/$(staffId)) ||
+           existsAfter(/databases/$(database)/documents/staff/$(staffId)));
+        allow update: if isAdmin() && isValidId(staffId) && docId == 'contact' &&
+          isValidStaffPrivateContact(incoming(), staffId) &&
+          incoming().staffId == existing().staffId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'email', 'updatedAt']);
+        allow delete: if isAdmin() && isValidId(staffId) && docId == 'contact';
+      }
+    }
+
+    match /gallery/{photoId} {
+      allow get: if isValidId(photoId) && (resource == null || existing().isPublic == true);
+      allow list: if existing().isPublic == true;
+      allow create: if isAdmin() && isValidId(photoId) &&
+        isValidGalleryItem(incoming()) && incoming().id == photoId;
+      allow update: if isAdmin() && isValidId(photoId) &&
+        isValidGalleryItem(incoming()) && incoming().id == existing().id &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'category', 'imageUrl', 'date', 'description',
+          'photographer', 'mediaType', 'videoUrl', 'duration', 'isPublic', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(photoId);
+    }
+
+    match /standings/{rowId} {
+      allow get: if isValidId(rowId) && (resource == null || existing().isPublic == true);
+      allow list: if existing().isPublic == true;
+      allow create: if isAdmin() && isValidId(rowId) &&
+        isValidStandingsRow(incoming()) && incoming().id == rowId;
+      allow update: if isAdmin() && isValidId(rowId) &&
+        isValidStandingsRow(incoming()) && incoming().id == existing().id &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'position', 'teamName', 'logoUrl', 'played', 'won', 'drawn', 'lost',
+          'goalsFor', 'goalsAgainst', 'goalDifference', 'points', 'competition',
+          'isOurClub', 'form', 'notes', 'isPublic', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(rowId);
+    }
+
+    match /tactical_formations/{formationId} {
+      allow get: if isValidId(formationId) && (resource == null || existing().isPublic == true);
+      allow list: if existing().isPublic == true;
+      allow create: if isAdmin() && isValidId(formationId) &&
+        isValidTacticalFormation(incoming()) && incoming().id == formationId;
+      allow update: if isAdmin() && isValidId(formationId) &&
+        isValidTacticalFormation(incoming()) && incoming().id == existing().id &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'system', 'style', 'description', 'isDefault', 'coachNotes',
+          'keyPrinciples', 'starters', 'isPublic', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(formationId);
+    }
+
+    match /player_cvs/{playerId} {
+      allow get: if isValidId(playerId) && (resource == null || existing().isPublic == true);
+      allow list: if existing().isPublic == true;
+      allow create: if isAdmin() && isValidId(playerId) &&
+        isValidPlayerCV(incoming()) && incoming().playerId == playerId;
+      allow update: if isAdmin() && isValidId(playerId) &&
+        isValidPlayerCV(incoming()) && incoming().playerId == existing().playerId &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'generatedAt', 'lastModifiedAt', 'lastModifiedBy', 'isCustomized',
+          'title', 'summary', 'dominantFoot', 'secondaryPositions', 'careerHistory',
+          'strengths', 'areasOfImprovement', 'physicalMetrics', 'coachEvaluation',
+          'educationAndLanguages', 'keyDistinctions', 'contactReferent', 'isPublic', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(playerId);
+    }
+
+    match /deleted_defaults/{itemId} {
+      allow get: if isValidId(itemId) && (resource == null || existing().isPublic == true);
+      allow list: if existing().isPublic == true;
+      allow create: if isAdmin() && isValidId(itemId) &&
+        isValidDeletedDefault(incoming()) && incoming().id == itemId;
+      allow update: if isAdmin() && isValidId(itemId) &&
+        isValidDeletedDefault(incoming()) && incoming().id == existing().id &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['collectionName', 'isPublic', 'deletedAt']);
+      allow delete: if isAdmin() && isValidId(itemId);
+    }
+
+    match /admins/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin() && existing().uid != '';
+      allow create: if isAdmin() && isValidId(userId) &&
+        isValidAdminUser(incoming()) && incoming().uid == userId;
+      allow update: if isAdmin() && isValidId(userId) &&
+        isValidAdminUser(incoming()) && incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'addedBy']);
+      allow delete: if isAdmin() && isValidId(userId) && userId != request.auth.uid;
+    }
+  }
+}

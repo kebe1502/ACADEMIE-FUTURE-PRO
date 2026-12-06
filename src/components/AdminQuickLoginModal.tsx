@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { ShieldCheck, Lock, Eye, EyeOff, X, KeyRound } from 'lucide-react';
+import React, { useEffect } from 'react';
+import { ShieldCheck, X, LogOut, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 
 interface AdminQuickLoginModalProps {
@@ -13,65 +13,30 @@ export const AdminQuickLoginModal: React.FC<AdminQuickLoginModalProps> = ({
   isOpen,
   onClose,
   title = 'Connexion Administrateur',
-  description = 'Accédez aux fonctions de gestion (ajout et suppression de membres, photos, staff).',
+  description = 'Connectez-vous avec votre compte Google administrateur autorisé pour gérer les données partagées du club.',
 }) => {
-  const { loginAdmin, claimAdminPassword, adminAuthStatus, refreshAdminAuthStatus } = useApp();
-  const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [error, setError] = useState('');
+  const {
+    loginAdminWithGoogle,
+    logoutAdmin,
+    isAdminChecking,
+    authReady,
+    firebaseUser,
+    adminAuthError,
+    isAdminLoggedIn,
+  } = useApp();
 
   useEffect(() => {
-    if (isOpen) {
-      void refreshAdminAuthStatus();
+    if (isOpen && isAdminLoggedIn) {
+      onClose();
     }
-  }, [isOpen]);
+  }, [isOpen, isAdminLoggedIn, onClose]);
 
   if (!isOpen) return null;
 
-  const needsInitialSetup = !adminAuthStatus.loading && !adminAuthStatus.configured && !adminAuthStatus.claimed;
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleaned = password.trim();
-    if (!cleaned) {
-      setError('Veuillez saisir votre mot de passe.');
-      return;
-    }
-
-    if (needsInitialSetup) {
-      if (cleaned.length < 6) {
-        setError('Le mot de passe doit contenir au moins 6 caractères.');
-        return;
-      }
-      if (cleaned !== confirmPassword.trim()) {
-        setError('Les deux mots de passe ne correspondent pas.');
-        return;
-      }
-      setIsSubmitting(true);
-      const success = await claimAdminPassword(cleaned);
-      setIsSubmitting(false);
-      if (success) {
-        setPassword('');
-        setConfirmPassword('');
-        setError('');
-        onClose();
-      } else {
-        setError('Impossible de définir le mot de passe administrateur.');
-      }
-      return;
-    }
-
-    setIsSubmitting(true);
-    const success = await loginAdmin(cleaned);
-    setIsSubmitting(false);
-    if (success) {
-      setPassword('');
-      setError('');
+  const handleGoogleSignIn = async () => {
+    const ok = await loginAdminWithGoogle();
+    if (ok) {
       onClose();
-    } else {
-      setError('Mot de passe administrateur incorrect.');
     }
   };
 
@@ -88,80 +53,66 @@ export const AdminQuickLoginModal: React.FC<AdminQuickLoginModalProps> = ({
 
         <div className="text-center space-y-2">
           <div className="w-14 h-14 rounded-2xl bg-red-500/10 text-red-600 flex items-center justify-center mx-auto shadow-inner">
-            {needsInitialSetup ? <KeyRound className="w-7 h-7" /> : <ShieldCheck className="w-7 h-7" />}
+            <ShieldCheck className="w-7 h-7" />
           </div>
-          <h3 className="text-xl font-black text-slate-900 font-serif">
-            {needsInitialSetup ? 'Initialiser l’accès Administrateur' : title}
-          </h3>
-          <p className="text-xs text-slate-500 leading-relaxed">
-            {needsInitialSetup
-              ? 'Définissez votre mot de passe administrateur (vérifié uniquement côté serveur).'
-              : description}
-          </p>
+          <h3 className="text-xl font-black text-slate-900 font-serif">{title}</h3>
+          <p className="text-xs text-slate-500 leading-relaxed">{description}</p>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
-              {needsInitialSetup ? 'Choisissez un mot de passe (min. 6 caractères)' : 'Mot de passe administrateur'}
-            </label>
-            <div className="relative">
-              <Lock className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input
-                type={showPassword ? 'text' : 'password'}
-                required
-                autoFocus
-                value={password}
-                onChange={e => {
-                  setPassword(e.target.value);
-                  setError('');
-                }}
-                placeholder={needsInitialSetup ? 'Nouveau mot de passe...' : 'Entrez le mot de passe...'}
-                className="w-full pl-9 pr-10 py-3 rounded-xl bg-slate-100 border-none text-xs text-slate-900 placeholder-slate-400 focus:ring-2 focus:ring-red-500 outline-none font-medium"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-              >
-                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              </button>
-            </div>
-          </div>
-
-          {needsInitialSetup && (
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                Confirmer le mot de passe
-              </label>
-              <input
-                type={showPassword ? 'text' : 'password'}
-                required
-                value={confirmPassword}
-                onChange={e => {
-                  setConfirmPassword(e.target.value);
-                  setError('');
-                }}
-                placeholder="Répétez le mot de passe..."
-                className="w-full px-3.5 py-3 rounded-xl bg-slate-100 border-none text-xs text-slate-900 placeholder-slate-400 focus:ring-2 focus:ring-red-500 outline-none font-medium"
-              />
+        <div className="space-y-4">
+          {adminAuthError && (
+            <div className="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-semibold">{adminAuthError}</p>
+                {firebaseUser && (
+                  <p className="text-[11px] font-mono text-rose-600 break-all">
+                    UID : {firebaseUser.uid}
+                  </p>
+                )}
+              </div>
             </div>
           )}
 
-          {error && <p className="text-xs font-semibold text-rose-500">{error}</p>}
+          {firebaseUser && !isAdminLoggedIn && (
+            <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="font-bold text-slate-800 truncate">
+                  Connecté : {firebaseUser.email || firebaseUser.displayName}
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Ce compte n’a pas encore les droits administrateur.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void logoutAdmin()}
+                className="px-2.5 py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 text-[11px] font-bold flex items-center gap-1 flex-shrink-0 cursor-pointer"
+              >
+                <LogOut className="w-3 h-3" />
+                <span>Changer</span>
+              </button>
+            </div>
+          )}
 
           <button
-            type="submit"
-            disabled={isSubmitting || adminAuthStatus.loading}
-            className="w-full py-3.5 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-60 text-white text-xs font-black uppercase tracking-wider shadow-lg shadow-red-600/30 transition cursor-pointer"
+            type="button"
+            onClick={handleGoogleSignIn}
+            disabled={isAdminChecking || !authReady}
+            className="w-full py-3.5 px-4 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-60 text-white text-xs font-black uppercase tracking-wider shadow-lg shadow-red-600/30 transition flex items-center justify-center gap-2.5 cursor-pointer"
           >
-            {isSubmitting
-              ? 'Vérification en cours...'
-              : needsInitialSetup
-              ? 'Enregistrer et activer l’accès'
-              : 'Déverrouiller l’accès Administrateur'}
+            <CheckCircle2 className="w-4 h-4" />
+            <span>
+              {isAdminChecking || !authReady
+                ? 'Vérification en cours...'
+                : 'Se connecter avec Google'}
+            </span>
           </button>
-        </form>
+
+          <p className="text-[11px] text-center text-slate-400">
+            Toutes vos modifications seront enregistrées en ligne et visibles immédiatement par tous les membres.
+          </p>
+        </div>
       </div>
     </div>
   );

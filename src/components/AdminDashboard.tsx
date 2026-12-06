@@ -46,16 +46,23 @@ import { INITIAL_ROSTER_TEMPLATES } from '../data/clubData';
 import { PlayerCVModal } from './PlayerCVModal';
 import { AdminStandingsManager } from './AdminStandingsManager';
 import { AdminTacticsManager } from './AdminTacticsManager';
+import {
+  addAdminUserToCloud,
+  AdminUserRecord,
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  fetchAdminsList,
+  removeAdminUserFromCloud,
+} from '../services/firestoreClubService';
 
 export const AdminDashboard: React.FC = () => {
   const {
     isAdminLoggedIn,
-    adminAuthStatus,
-    refreshAdminAuthStatus,
-    loginAdmin,
-    claimAdminPassword,
+    authReady,
+    isAdminChecking,
+    firebaseUser,
+    adminAuthError,
+    loginAdminWithGoogle,
     logoutAdmin,
-    changeAdminPassword,
     clubInfo,
     updateClubInfo,
     resetClubInfo,
@@ -85,22 +92,25 @@ export const AdminDashboard: React.FC = () => {
 
   const accent = getAccentStyles(themeAccent);
 
-  // Login Form State
-  const [passwordInput, setPasswordInput] = useState('');
-  const [confirmClaimInput, setConfirmClaimInput] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [loginError, setLoginError] = useState('');
-  const [isLoggingIn, setIsLoggingIn] = useState(false);
+  // Cloud Co-Admins Management State
+  const [adminsList, setAdminsList] = useState<AdminUserRecord[]>([]);
+  const [adminsLoading, setAdminsLoading] = useState(false);
+  const [newAdminUid, setNewAdminUid] = useState('');
+  const [newAdminEmail, setNewAdminEmail] = useState('');
+  const [adminMutationBusy, setAdminMutationBusy] = useState(false);
 
-  // Verrouillage et réinitialisation automatique du formulaire dès que l'accès admin est verrouillé
-  useEffect(() => {
-    if (!isAdminLoggedIn) {
-      setPasswordInput('');
-      setConfirmClaimInput('');
-      setLoginError('');
-      void refreshAdminAuthStatus();
+  const loadAdminsList = async () => {
+    if (!isAdminLoggedIn) return;
+    setAdminsLoading(true);
+    try {
+      const list = await fetchAdminsList();
+      setAdminsList(list);
+    } catch (err) {
+      console.error('Failed to load admins list:', err);
+    } finally {
+      setAdminsLoading(false);
     }
-  }, [isAdminLoggedIn]);
+  };
 
   // Active Admin Sub-Tab
   const [activeAdminTab, setActiveAdminTab] = useState<'players' | 'members' | 'staff' | 'club' | 'backgrounds' | 'matches' | 'standings' | 'tactics' | 'security'>('players');
@@ -554,9 +564,11 @@ export const AdminDashboard: React.FC = () => {
     }
   }, [clubInfo]);
 
-  // Password Change State
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
+  useEffect(() => {
+    if (isAdminLoggedIn && activeAdminTab === 'security') {
+      void loadAdminsList();
+    }
+  }, [isAdminLoggedIn, activeAdminTab]);
 
   // Hidden File Inputs
   const logoFileInputRef = useRef<HTMLInputElement>(null);
@@ -600,47 +612,8 @@ export const AdminDashboard: React.FC = () => {
     { label: 'Logo Académie Diambars Touba', url: '/diambars-touba.svg' },
   ];
 
-  // Handle Admin Login / Initial Claim
-  const needsInitialSetup =
-    !adminAuthStatus.loading && !adminAuthStatus.configured && !adminAuthStatus.claimed;
-
-  const handleLoginSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoginError('');
-    const cleaned = passwordInput.trim();
-    if (!cleaned) {
-      setLoginError('Veuillez saisir votre mot de passe administrateur.');
-      return;
-    }
-    if (needsInitialSetup) {
-      if (cleaned.length < 6) {
-        setLoginError('Le mot de passe doit contenir au moins 6 caractères.');
-        return;
-      }
-      if (cleaned !== confirmClaimInput.trim()) {
-        setLoginError('Les deux mots de passe ne correspondent pas.');
-        return;
-      }
-      setIsLoggingIn(true);
-      const success = await claimAdminPassword(cleaned);
-      setIsLoggingIn(false);
-      if (!success) {
-        setLoginError('Impossible d’initialiser le mot de passe administrateur.');
-      } else {
-        setPasswordInput('');
-        setConfirmClaimInput('');
-      }
-      return;
-    }
-
-    setIsLoggingIn(true);
-    const success = await loginAdmin(cleaned);
-    setIsLoggingIn(false);
-    if (!success) {
-      setLoginError('Mot de passe administrateur incorrect.');
-    } else {
-      setPasswordInput('');
-    }
+  const handleGoogleAdminLogin = async () => {
+    await loginAdminWithGoogle();
   };
 
   // Handle Logo Upload from PC / Phone
@@ -1040,17 +1013,41 @@ export const AdminDashboard: React.FC = () => {
     }
   };
 
-  // Change Password
-  const handleChangePasswordSubmit = async (e: React.FormEvent) => {
+  // Add or Remove Co-Admin in Firestore
+  const handleAddAdminSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (newPassword !== confirmPassword) {
-      showToast('Erreur', 'Les deux mots de passe ne correspondent pas.', 'alert');
+    const cleanedUid = newAdminUid.trim();
+    const cleanedEmail = newAdminEmail.trim();
+    if (!cleanedUid || !cleanedEmail) {
+      showToast('Champs requis', 'Veuillez renseigner l’UID et l’adresse email Google.', 'alert');
       return;
     }
-    const ok = await changeAdminPassword(newPassword);
-    if (ok) {
-      setNewPassword('');
-      setConfirmPassword('');
+    setAdminMutationBusy(true);
+    try {
+      await addAdminUserToCloud(cleanedUid, cleanedEmail, firebaseUser?.uid || 'admin');
+      setNewAdminUid('');
+      setNewAdminEmail('');
+      await loadAdminsList();
+      showToast('Administrateur ajouté', `${cleanedEmail} peut désormais administrer le club.`, 'success');
+    } catch (err) {
+      console.error('Failed to add admin:', err);
+      showToast('Erreur', 'Impossible d’ajouter cet administrateur.', 'alert');
+    } finally {
+      setAdminMutationBusy(false);
+    }
+  };
+
+  const handleRemoveAdmin = async (uid: string, email: string) => {
+    setAdminMutationBusy(true);
+    try {
+      await removeAdminUserFromCloud(uid);
+      await loadAdminsList();
+      showToast('Accès retiré', `${email || uid} n’est plus administrateur.`, 'info');
+    } catch (err) {
+      console.error('Failed to remove admin:', err);
+      showToast('Erreur', 'Impossible de retirer cet administrateur.', 'alert');
+    } finally {
+      setAdminMutationBusy(false);
     }
   };
 
@@ -1084,7 +1081,7 @@ export const AdminDashboard: React.FC = () => {
   const liveMatchesCount = matches.filter(m => m.status === 'live').length;
 
   // -------------------------------------------------------------
-  // VIEW 1: NOT LOGGED IN -> LOGIN PAGE
+  // VIEW 1: NOT LOGGED IN -> GOOGLE ADMIN LOGIN PAGE
   // -------------------------------------------------------------
   if (!isAdminLoggedIn) {
     return (
@@ -1096,81 +1093,67 @@ export const AdminDashboard: React.FC = () => {
               <Lock className="w-8 h-8" />
             </div>
             <h1 className="text-2xl font-black tracking-tight">
-              {needsInitialSetup ? 'Configuration Accès Admin' : 'Connexion Administrateur'}
+              Connexion Administrateur
             </h1>
             <p className="text-xs text-slate-300 mt-2 max-w-xs mx-auto">
-              {needsInitialSetup
-                ? 'Aucun mot de passe n’est encore enregistré sur le serveur. Créez votre mot de passe administrateur pour verrouiller l’accès.'
-                : 'Accès protégé côté serveur. Réservé à la direction pour gérer le club.'}
+              Connectez-vous avec votre compte Google administrateur autorisé pour gérer les effectifs, matchs et contenus en ligne.
             </p>
           </div>
 
-          {/* Form */}
-          <form onSubmit={handleLoginSubmit} className="p-6 sm:p-8 space-y-5">
-            {loginError && (
-              <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-600 text-xs flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 flex-shrink-0" />
-                <span>{loginError}</span>
+          {/* Sign-In Body */}
+          <div className="p-6 sm:p-8 space-y-5">
+            {adminAuthError && (
+              <div className="p-3.5 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-600 text-xs flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <p className="font-semibold">{adminAuthError}</p>
+                  {firebaseUser && (
+                    <p className="text-[11px] font-mono break-all">
+                      UID à communiquer à l’administrateur principal : {firebaseUser.uid}
+                    </p>
+                  )}
+                </div>
               </div>
             )}
 
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-700">
-                <span>
-                  {needsInitialSetup
-                    ? 'Choisissez un mot de passe admin (min. 6 caractères)'
-                    : 'Mot de passe administrateur'}
-                </span>
-              </label>
-              <div className="relative">
-                <KeyRound className="w-4 h-4 absolute left-3.5 top-3.5 text-slate-400" />
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  value={passwordInput}
-                  onChange={e => setPasswordInput(e.target.value)}
-                  placeholder={needsInitialSetup ? 'Créer votre mot de passe...' : 'Entrez le mot de passe admin...'}
-                  className="w-full pl-10 pr-10 py-3 rounded-2xl border border-slate-200 bg-slate-50 text-slate-900 text-sm outline-none focus:border-red-500 transition font-mono"
-                  autoFocus
-                />
+            {firebaseUser && !isAdminLoggedIn && (
+              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-700 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="font-bold truncate">
+                    Compte connecté : {firebaseUser.email || firebaseUser.displayName}
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    Non autorisé pour l’administration du club.
+                  </p>
+                </div>
                 <button
                   type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-3 text-slate-400 hover:text-slate-600 transition"
+                  onClick={() => void logoutAdmin()}
+                  className="px-3 py-1.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold flex items-center gap-1.5 flex-shrink-0 cursor-pointer"
                 >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Changer</span>
                 </button>
-              </div>
-            </div>
-
-            {needsInitialSetup && (
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-700">
-                  <span>Confirmer le mot de passe</span>
-                </label>
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  value={confirmClaimInput}
-                  onChange={e => setConfirmClaimInput(e.target.value)}
-                  placeholder="Répétez le mot de passe..."
-                  className="w-full px-4 py-3 rounded-2xl border border-slate-200 bg-slate-50 text-slate-900 text-sm outline-none focus:border-red-500 transition font-mono"
-                />
               </div>
             )}
 
             <button
-              type="submit"
-              disabled={isLoggingIn || adminAuthStatus.loading}
+              type="button"
+              onClick={handleGoogleAdminLogin}
+              disabled={isAdminChecking || !authReady}
               className="w-full py-3.5 rounded-2xl bg-red-600 hover:bg-red-700 disabled:opacity-60 active:scale-[0.98] text-white font-black text-sm shadow-xl shadow-red-600/30 transition flex items-center justify-center gap-2 cursor-pointer"
             >
               <Unlock className="w-4 h-4" />
               <span>
-                {isLoggingIn
+                {isAdminChecking || !authReady
                   ? 'Vérification en cours...'
-                  : needsInitialSetup
-                  ? 'Enregistrer & Ouvrir l’Administration'
-                  : 'Se Connecter à l’Administration'}
+                  : 'Se connecter avec Google'}
               </span>
             </button>
+
+            <div className="p-3 rounded-2xl bg-slate-50 text-[11px] text-slate-500 text-center">
+              Aucun mot de passe n’est stocké dans le code du site. L’accès est vérifié par Google & la base de données en ligne.
+            </div>
 
             <div className="pt-2 border-t border-slate-100 text-center">
               <button
@@ -1181,7 +1164,7 @@ export const AdminDashboard: React.FC = () => {
                 ← Retourner au site public
               </button>
             </div>
-          </form>
+          </div>
         </div>
       </div>
     );
@@ -1202,7 +1185,7 @@ export const AdminDashboard: React.FC = () => {
             <div>
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-[10px] font-black uppercase">
-                  ● Connecté en Administrateur
+                  ● Connecté en Administrateur ({firebaseUser?.email || clubInfo.name})
                 </span>
                 <span className="text-xs text-slate-400">
                   {clubInfo.name}
@@ -1212,7 +1195,7 @@ export const AdminDashboard: React.FC = () => {
                 Espace de Gestion & Administration
               </h1>
               <p className="text-xs text-slate-300 mt-0.5">
-                Modifiez librement l'effectif des joueurs, le nom de l'équipe, le logo et les rencontres.
+                Toutes vos modifications sont sauvegardées en ligne et visibles par tous les utilisateurs.
               </p>
             </div>
           </div>
@@ -1226,7 +1209,7 @@ export const AdminDashboard: React.FC = () => {
               <ExternalLink className="w-3.5 h-3.5" />
             </button>
             <button
-              onClick={logoutAdmin}
+              onClick={() => void logoutAdmin()}
               className="flex-1 sm:flex-none px-4 py-2 rounded-xl bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30 text-xs font-bold transition flex items-center justify-center gap-1.5"
             >
               <LogOut className="w-3.5 h-3.5" />
@@ -1343,7 +1326,7 @@ export const AdminDashboard: React.FC = () => {
           }`}
         >
           <Lock className="w-4 h-4" />
-          <span>Sécurité & Mot de Passe</span>
+          <span>Accès & Administrateurs</span>
         </button>
       </div>
 
@@ -3861,74 +3844,118 @@ export const AdminDashboard: React.FC = () => {
       {activeAdminTab === 'tactics' && <AdminTacticsManager />}
 
       {/* ========================================================= */}
-      {/* TAB 4: SÉCURITÉ & MOT DE PASSE ADMIN                      */}
+      {/* TAB 4: ACCÈS & ADMINISTRATEURS FIREBASE                   */}
       {/* ========================================================= */}
       {activeAdminTab === 'security' && (
-        <div className="max-w-xl mx-auto p-6 sm:p-8 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-6">
+        <div className="max-w-2xl mx-auto p-6 sm:p-8 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-6">
           <div>
             <h2 className="text-lg font-black text-slate-900 flex items-center gap-2">
-              <KeyRound className="w-5 h-5 text-red-500" />
-              <span>Sécurité & Mot de Passe Administrateur</span>
+              <ShieldCheck className="w-5 h-5 text-red-500" />
+              <span>Accès Administrateurs & Base de Données Cloud</span>
             </h2>
             <p className="text-xs text-slate-500 mt-1">
-              L’authentification administrateur est vérifiée uniquement côté serveur et aucun secret n’est stocké dans le navigateur.
+              L’administration est protégée par Google Auth et les règles de sécurité en ligne. Seuls les comptes autorisés ci-dessous peuvent modifier les données du club.
             </p>
           </div>
 
-          {adminAuthStatus.configured ? (
-            <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 space-y-2">
-              <p className="font-bold">Mot de passe géré par variable serveur (ADMIN_PASSCODE)</p>
-              <p>
-                Votre mot de passe administrateur est protégé côté serveur via la variable d’environnement{' '}
-                <code className="px-1.5 py-0.5 rounded bg-emerald-100 font-mono font-bold">ADMIN_PASSCODE</code>.
-                Pour le modifier en production, mettez à jour cette variable dans les paramètres de votre projet Vercel (Environment Variables) ou dans Secrets.
-              </p>
-            </div>
-          ) : (
-            <form onSubmit={handleChangePasswordSubmit} className="space-y-4">
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-700">
-                  Nouveau mot de passe (min. 6 caractères)
-                </label>
-                <input
-                  type="password"
-                  value={newPassword}
-                  onChange={e => setNewPassword(e.target.value)}
-                  placeholder="Au moins 6 caractères..."
-                  className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-red-500"
-                  required
-                />
-              </div>
+          <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 space-y-1.5">
+            <p className="font-bold flex items-center gap-1.5">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+              <span>Session Google active : {firebaseUser?.email}</span>
+            </p>
+            <p className="text-[11px] font-mono text-emerald-800 break-all">
+              UID : {firebaseUser?.uid}
+            </p>
+            <p className="text-[11px] text-emerald-800">
+              Administrateur principal : <span className="font-bold">{BOOTSTRAPPED_ADMIN_EMAIL}</span>
+            </p>
+          </div>
 
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-700">
-                  Confirmer le nouveau mot de passe
-                </label>
-                <input
-                  type="password"
-                  value={confirmPassword}
-                  onChange={e => setConfirmPassword(e.target.value)}
-                  placeholder="Répétez le mot de passe..."
-                  className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-red-500"
-                  required
-                />
-              </div>
-
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black text-slate-900">
+                Co-administrateurs autorisés ({adminsList.length})
+              </h3>
               <button
-                type="submit"
-                className="w-full py-3 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-black shadow transition flex items-center justify-center gap-2 cursor-pointer"
+                type="button"
+                onClick={() => void loadAdminsList()}
+                disabled={adminsLoading}
+                className="text-xs font-bold text-red-600 hover:text-red-700 cursor-pointer"
               >
-                <Save className="w-4 h-4" />
-                <span>Enregistrer le Nouveau Mot de Passe</span>
+                {adminsLoading ? 'Chargement...' : 'Actualiser'}
               </button>
-            </form>
-          )}
+            </div>
+
+            {adminsList.length === 0 ? (
+              <p className="text-xs text-slate-500 italic p-3 rounded-xl bg-slate-50">
+                Aucun co-administrateur supplémentaire ajouté pour le moment.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {adminsList.map((adm) => (
+                  <div
+                    key={adm.uid}
+                    className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-bold text-slate-900 truncate">{adm.email || 'Administrateur'}</p>
+                      <p className="text-[11px] font-mono text-slate-500 truncate">{adm.uid}</p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={adminMutationBusy}
+                      onClick={() => void handleRemoveAdmin(adm.uid, adm.email)}
+                      className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 font-bold text-[11px] flex items-center gap-1 cursor-pointer flex-shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Retirer</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <form onSubmit={handleAddAdminSubmit} className="space-y-3 pt-2 border-t border-slate-100">
+            <h3 className="text-sm font-black text-slate-900">
+              Ajouter un co-administrateur
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              Demandez au membre de tenter une connexion Google sur l’application pour récupérer son UID, puis ajoutez-le ici.
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <input
+                type="email"
+                value={newAdminEmail}
+                onChange={e => setNewAdminEmail(e.target.value)}
+                placeholder="Email Google (ex: staff@gmail.com)"
+                className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-red-500"
+                required
+              />
+              <input
+                type="text"
+                value={newAdminUid}
+                onChange={e => setNewAdminUid(e.target.value)}
+                placeholder="UID Firebase du compte"
+                className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-red-500 font-mono"
+                required
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={adminMutationBusy}
+              className="w-full py-3 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-xs font-black shadow transition flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Autoriser cet administrateur</span>
+            </button>
+          </form>
 
           <div className="pt-4 border-t border-slate-100">
-            <div className="p-3 rounded-xl bg-slate-50 text-xs text-slate-500 space-y-1">
-              <p className="font-bold text-slate-700">Sécurité de l'accès :</p>
-              <p>• Le code administrateur n’est jamais présent dans le code du navigateur ni dans localStorage.</p>
-              <p>• Pour un déploiement Vercel durable, configurez la variable serveur ADMIN_PASSCODE dans Vercel.</p>
+            <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1.5">
+              <p className="font-bold">Déploiement sur Vercel :</p>
+              <p>• Votre site et votre base de données restent 100 % compatibles avec Vercel.</p>
+              <p>• Après avoir déployé sur Vercel, pensez à ajouter votre domaine (ex. <code className="px-1 py-0.5 rounded bg-amber-100 font-mono">votre-site.vercel.app</code>) dans <strong>Firebase Console → Authentication → Settings → Authorized domains</strong> pour que la connexion Google fonctionne sur votre lien Vercel.</p>
             </div>
           </div>
         </div>

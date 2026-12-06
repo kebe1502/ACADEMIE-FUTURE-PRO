@@ -25,6 +25,7 @@ import { SocialShareModal } from './components/SocialShareModal';
 import { ToastContainer } from './components/ToastContainer';
 import { AdminDashboard } from './components/AdminDashboard';
 import { ScrollToTopButton } from './components/ScrollToTopButton';
+import { ErrorBoundary } from './components/ErrorBoundary';
 
 const MainContent: React.FC = () => {
   const { activeTab } = useApp();
@@ -95,8 +96,10 @@ const AppLayout: React.FC = () => {
 
 export default function App() {
   return (
-    <AppProvider>
-      <AppLayout />
-    </AppProvider>
+    <ErrorBoundary>
+      <AppProvider>
+        <AppLayout />
+      </AppProvider>
+    </ErrorBoundary>
   );
 }
